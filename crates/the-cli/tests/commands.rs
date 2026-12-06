@@ -1,37 +1,29 @@
 //! The commands outside `ingest` and `store`: the phase placeholders, `the bench` and the `the datasets` table.
+//!
+//! `embed` is no placeholder any more: its tests, with those of the other trees, are in `weights.rs`.
 
 mod common;
 
 use common::{SMALL_BENCH, TestResult, text, the};
 use serde_json::Value;
-use the::CrateStatus;
 use the::data::registry::{self, Status};
 use the::store::{Key, Store};
 
 #[test]
-fn every_placeholder_exits_2_naming_its_phase_and_crate_without_opening_a_store() -> TestResult {
+fn every_placeholder_exits_2_naming_its_crate_without_opening_a_store() -> TestResult {
   let dir = tempfile::tempdir()?;
   let store = dir.path().join("store");
 
-  let placeholders: [(&str, CrateStatus); 5] = [
-    ("train", the::train::STATUS),
-    ("embed", the::train::STATUS),
-    ("transfer", the::train::STATUS),
-    ("decode", the::telepath::STATUS),
-    ("lens", the::lens::STATUS),
-  ];
+  let placeholders = [("transfer", "the-train"), ("decode", "the-telepath")];
 
-  for (command, status) in placeholders {
+  for (command, holder) in placeholders {
     let output = the(&store, &[command])?;
     assert_eq!(output.status.code(), Some(2), "{command}");
 
     let stderr = text(&output.stderr);
 
     assert!(
-      stderr.contains(&format!(
-        "`the {command}` is not built yet: it arrives in phase {} with {}",
-        status.phase, status.name
-      )),
+      stderr.contains(&format!("`the {command}` is not built yet: {holder} will hold it")),
       "{stderr}"
     );
 
@@ -70,7 +62,6 @@ fn bench_saves_the_report_it_prints_and_pins_it_as_the_latest() -> TestResult {
   assert_eq!(run["machine"]["os"], std::env::consts::OS);
   assert_eq!(run["machine"]["arch"], std::env::consts::ARCH);
   assert!(run["machine"]["logical_cores"].as_u64().is_some_and(|n| n >= 1));
-  assert_eq!(document["crates"].as_array().map(Vec::len), Some(the::CRATES.len()));
 
   let measured = run["measurements"].as_array().ok_or("the measurements")?;
   assert_eq!(measured.len(), 1, "the filter kept one benchmark: {measured:?}");
@@ -116,7 +107,7 @@ fn bench_saves_the_report_it_prints_and_pins_it_as_the_latest() -> TestResult {
 }
 
 #[test]
-fn bench_text_names_where_the_report_went_and_every_crate() -> TestResult {
+fn bench_text_names_where_the_report_went() -> TestResult {
   let dir = tempfile::tempdir()?;
   let output = the(dir.path(), &SMALL_BENCH)?;
 
@@ -124,25 +115,11 @@ fn bench_text_names_where_the_report_went_and_every_crate() -> TestResult {
 
   let out = text(&output.stdout);
 
-  // The crate table comes first, so it never waits for a suite; the suite's table follows it.
-  assert!(out.starts_with("crate "), "{out}");
-
-  let crates = out.find(the::CRATES[0].name).ok_or("the crate table")?;
-  let suite = out.find("store  machine: ").ok_or("the suite's table")?;
-
-  assert!(crates < suite, "{out}");
+  // The suite's table is the first thing printed.
+  assert!(out.starts_with("store  machine: "), "{out}");
   assert!(out.contains("recipe/key/small"), "{out}");
   assert!(out.contains("(pinned bench-latest)"), "{out}");
   assert!(!out.contains('\u{1b}'), "--color never prints no escape codes");
-
-  for status in the::CRATES {
-    let row = out
-      .lines()
-      .find(|line| line.starts_with(&format!("{:<13}", status.name)))
-      .ok_or(status.name)?;
-
-    assert!(row.contains(if status.built { "built" } else { "not built" }), "{row}");
-  }
 
   Ok(())
 }
@@ -196,6 +173,51 @@ fn bench_refuses_a_suite_it_does_not_run_as_a_usage_error_before_opening_the_sto
   }
 
   assert!(!store.exists(), "nothing is measured, saved or pinned");
+
+  Ok(())
+}
+
+#[test]
+fn bench_names_the_two_ways_to_run_a_fixture_suite_the_plain_binary_leaves_out() -> TestResult {
+  // A binary built with the-bench's `fixtures` feature has these suites, so there is nothing to refuse. The feature
+  // can come from this crate's own or from another member built in the same workspace run, so ask the library.
+  // The refusal's words are checked in the binary's own unit tests whatever the features; this checks the exit status
+  // and the stream, which only a binary without the feature shows.
+  if the_bench::suites::SuiteName::Feed.run().is_some() {
+    eprintln!("skipped: this build of `the` has the-bench's fixture suites, so it refuses none");
+    return Ok(());
+  }
+
+  let dir = tempfile::tempdir()?;
+  let store = dir.path().join("store");
+
+  for suite in ["feed", "train", "runs", "formats", "data"] {
+    let output = the(&store, &["bench", "--suite", suite])?;
+    let stderr = text(&output.stderr);
+
+    assert_eq!(output.status.code(), Some(2), "{suite}: {stderr}");
+    assert!(
+      stderr.contains(&format!("cargo bench -p the-bench --bench {suite}")),
+      "{suite}: {stderr}"
+    );
+    assert!(stderr.contains("--features fixtures"), "{suite}: {stderr}");
+    assert!(stderr.contains(&format!("bench --suite {suite}")), "{suite}: {stderr}");
+  }
+
+  assert!(!store.exists(), "nothing is measured, saved or pinned");
+
+  Ok(())
+}
+
+#[test]
+fn bench_accepts_the_suites_every_build_has_beside_the_fixture_ones() -> TestResult {
+  let dir = tempfile::tempdir()?;
+
+  for suite in ["compute", "nn", "weights", "text"] {
+    let output = the(dir.path(), &["bench", "--suite", suite, "--quick"])?;
+
+    assert!(output.status.success(), "{suite}: {}", text(&output.stderr));
+  }
 
   Ok(())
 }

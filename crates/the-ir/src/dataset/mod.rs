@@ -21,6 +21,6 @@ mod index;
 mod reader;
 
 pub use builder::{DatasetBuilder, RecordingScan};
-pub use capability::{Capability, Requirement};
+pub use capability::{AnyOf, Capability, Requirement};
 pub use index::{DatasetIndex, RecordingEntry, StreamSummary};
 pub use reader::{Dataset, dataset_pin};

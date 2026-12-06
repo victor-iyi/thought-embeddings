@@ -7,39 +7,30 @@
 
 mod artifact;
 mod error;
+mod key;
+mod put;
 mod status;
+mod verify;
+mod workspace;
 
 use std::convert::Infallible;
-use std::ffi::CString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use the::store::{Cancel, Determinism, DirTier, FileEntry, Key, Producer, Recipe, Store, Verification};
+use the::store::{DirTier, Key, Outcome, Store, Verification};
 
 pub(crate) use artifact::{PyArtifact, artifact_dirs};
 pub(crate) use error::{StoreError, to_py};
+pub(crate) use key::{KeyAlias, PyKey};
 pub(crate) use status::StoreStatus;
 
-use crate::cancel::run_cancellable;
-
-// The output is the caller's bytes and nothing else, so no dependency can change it: a constant closure keeps the key
-// stable across lockfile changes, where `Producer::built_in` would re-key every artifact on any dependency bump.
-/// The producer of `Store.put_bytes` artifacts, as (name, version, closure); changing any of them re-keys them all.
-const PUT_BYTES: (&str, &str, &str) = ("the-py/put_bytes", "3", "content-only");
-
-/// One row of `Store.verify_many`: the key, how it passed (`hashed` or `stamped`), or why it did not.
-type VerifiedRow = (String, Option<&'static str>, Option<String>);
-
-/// Parses a key written as 64 hex characters.
-///
-/// # Errors
-///
-/// A `StoreError` naming `text` if it is not 64 hex characters.
-fn parse_key(text: &str) -> PyResult<Key> {
-  text.parse().map_err(to_py)
-}
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
+use crate::task::{PyTask, start_thread};
+use verify::{VerifiedRow, verifying};
+use workspace::outside_res;
 
 /// The content-addressed store: every expensive result is an artifact, produced once and found by its key.
 ///
@@ -55,33 +46,6 @@ fn parse_key(text: &str) -> PyResult<Key> {
 pub(crate) struct PyStore {
   /// The Rust store: a root path and a shared remote handle, cheap to clone, so worker threads take their own.
   pub(crate) inner: Store,
-}
-
-/// Why `root` is a surprising place for a store, if it is: inside a workspace but outside its `res/` folder.
-///
-/// Everything the system writes belongs under the workspace's `res/`; a store opened beside the code (a relative
-/// `res/store` typed from a sub-folder, say) fills up unseen. A store outside any workspace is the caller's choice.
-///
-/// `root` need not exist yet. A relative root is read against the working directory, as opening it will.
-///
-/// Returns the warning's text, or `None` when the root is under `res/`, outside every workspace, or cannot be made
-/// absolute or written as a C string.
-fn outside_res(root: &Path) -> Option<CString> {
-  let root = std::path::absolute(root).ok()?;
-  let workspace = the::store::find_workspace(&root)?;
-  let res = workspace.join(the::store::RES_DIR);
-
-  if root.starts_with(&res) {
-    return None;
-  }
-
-  CString::new(format!(
-    "the store {} is inside the workspace {} but outside {}: a store there is easy to lose track of",
-    root.display(),
-    workspace.display(),
-    res.display(),
-  ))
-  .ok()
 }
 
 #[pymethods]
@@ -196,8 +160,7 @@ impl PyStore {
   /// Example:
   ///     >>> store.put_bytes('demo.note', 'note.txt', b'hello', '{"n": 1}')[1]
   ///     'created'
-  #[pyo3(signature = (kind, name, data, params_json = "{}")
-    -> "tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]")]
+  #[pyo3(signature = (kind, name, data, params_json = "{}"))]
   fn put_bytes(
     &self,
     py: Python<'_>,
@@ -205,50 +168,71 @@ impl PyStore {
     name: &str,
     data: &Bound<'_, PyBytes>,
     params_json: &str,
-  ) -> PyResult<(String, String)> {
-    let params: serde_json::Value = serde_json::from_str(params_json).map_err(to_py)?;
-    let relative = the::store::Manifest::check_path(name).map_err(to_py)?.to_path_buf();
+  ) -> PyResult<(PyKey, Choice<Outcome>)> {
+    put::put_bytes(py, &self.inner, kind, name, data, params_json)
+  }
 
-    // The key names the file as the manifest records it, so two spellings of one path are one artifact.
-    let canonical = relative
-      .components()
-      .map(|part| part.as_os_str().to_string_lossy())
-      .collect::<Vec<_>>()
-      .join("/");
+  /// Stores several files in one call, each as `put_bytes` would, hashed together on all cores.
+  ///
+  /// `bytes` items are read in place; any other C-contiguous buffer (`bytearray`, `memoryview`, a NumPy array) is
+  /// copied once first, since a writable buffer could change under the hash. Every name and parameter set is checked
+  /// before anything is published, so a bad item publishes nothing. The files are then published one after another,
+  /// in the order given; a key that repeats is published once and its later rows say `'hit'`.
+  ///
+  /// Args:
+  ///     items: `(kind, name, data)` or `(kind, name, data, params_json)` per file, `params_json` being `'{}'` when
+  ///         left out; `data` is any C-contiguous buffer.
+  ///     cancel: Stops the call when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     One `(key, outcome)` per item, in order, as `put_bytes` returns them.
+  ///
+  /// Raises:
+  ///     StoreError: A name is refused, parameters are not JSON, writing fails, or the call was stopped.
+  ///     TypeError: An item is not of the forms above, or its data is not a C-contiguous buffer.
+  ///     KeyboardInterrupt: The call was interrupted.
+  ///
+  /// Example:
+  ///     >>> store.put_many([('demo.note', 'a.txt', b'one'), ('demo.note', 'b.txt', bytearray(b'two'))])[0][1]
+  ///     'created'
+  #[pyo3(signature = (
+    items: "typing.Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]]",
+    *,
+    cancel = None,
+  ))]
+  fn put_many(
+    &self,
+    py: Python<'_>,
+    items: &Bound<'_, PyAny>,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<Vec<(PyKey, Choice<Outcome>)>> {
+    put::put_many(py, &self.inner, items, cancel)
+  }
 
-    // `bytes` objects are immutable and `data` keeps this one alive, so the buffer is read in place off the GIL.
-    let bytes: &[u8] = data.as_bytes();
-    let content = py.detach(|| blake3::Hasher::new().update_rayon(bytes).finalize());
-    let (producer, version, closure) = PUT_BYTES;
-
-    let recipe = Recipe::new(kind, Producer::with_closure(producer, version, closure))
-      .params(&serde_json::json!({ "name": canonical, "blake3": content.to_hex().as_str(), "params": params }))
-      .map_err(to_py)?;
-
-    let (artifact, outcome) = py
-      .detach(|| {
-        // The content was hashed above; handing the entry over spares the store a second pass over the file.
-        self.inner.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-          let path = dir.join(&relative);
-
-          if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-          }
-
-          std::fs::write(path, bytes)?;
-
-          Ok(vec![FileEntry {
-            path: canonical.clone(),
-            bytes: u64::try_from(bytes.len())?,
-            blake3: content.into(),
-          }])
-        })
-      })
-      .map_err(to_py)?;
-
-    let outcome = serde_json::to_value(outcome).map_err(to_py)?;
-
-    Ok((artifact.key().to_hex(), outcome.as_str().unwrap_or_default().to_owned()))
+  /// Starts `put_many` and returns its `Task` at once: the files are hashed and published on a Task thread.
+  ///
+  /// The items are checked and read before it returns. It takes `put_many`'s arguments and its result is
+  /// `put_many`'s, from the running loop.
+  ///
+  /// Args:
+  ///     items: `(kind, name, data)` or `(kind, name, data, params_json)` per file.
+  ///     cancel: Stops the call when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the rows `put_many` returns.
+  ///
+  /// Raises:
+  ///     StoreError: A name is refused or parameters are not JSON.
+  ///     TypeError: An item is not of the forms `put_many` takes.
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (items, *, cancel = None))]
+  fn start_put_many(
+    &self,
+    py: Python<'_>,
+    items: &Bound<'_, PyAny>,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    put::start_put_many(py, &self.inner, items, cancel)
   }
 
   /// Finds an artifact and verifies it, once: every file of it is then read through the returned object.
@@ -267,8 +251,8 @@ impl PyStore {
   ///     >>> artifact = store.artifact(key)
   ///     >>> artifact.kind, artifact.files
   ///     ('demo.note', ['note.txt'])
-  fn artifact(&self, py: Python<'_>, key: &str) -> PyResult<Option<PyArtifact>> {
-    let key = parse_key(key)?;
+  fn artifact(&self, py: Python<'_>, key: PyKey) -> PyResult<Option<PyArtifact>> {
+    let PyKey(key) = key;
     let artifact = py.detach(|| self.inner.get(&key)).map_err(to_py)?;
 
     Ok(artifact.map(PyArtifact::from))
@@ -292,8 +276,8 @@ impl PyStore {
   /// Example:
   ///     >>> store.path(key, 'note.txt').read_bytes()
   ///     b'hello'
-  fn path(&self, py: Python<'_>, key: &str, name: &str) -> PyResult<Option<PathBuf>> {
-    let key = parse_key(key)?;
+  fn path(&self, py: Python<'_>, key: PyKey, name: &str) -> PyResult<Option<PathBuf>> {
+    let PyKey(key) = key;
     let artifact = py.detach(|| self.inner.get(&key)).map_err(to_py)?;
 
     artifact.map(|a| a.path(name)).transpose().map_err(to_py)
@@ -315,13 +299,11 @@ impl PyStore {
   /// Example:
   ///     >>> store.verify(key), store.verify(key, force=True)
   ///     ('stamped', 'hashed')
-  #[pyo3(signature = (key, force = false) -> "typing.Literal['hashed', 'stamped']")]
-  fn verify(&self, py: Python<'_>, key: &str, force: bool) -> PyResult<String> {
-    let key = parse_key(key)?;
-    let how = py.detach(|| self.inner.verify(&key, force)).map_err(to_py)?;
-    let how = serde_json::to_value(how).map_err(to_py)?;
+  #[pyo3(signature = (key, force = false))]
+  fn verify(&self, py: Python<'_>, key: PyKey, force: bool) -> PyResult<Choice<Verification>> {
+    let PyKey(key) = key;
 
-    Ok(how.as_str().unwrap_or_default().to_owned())
+    py.detach(|| self.inner.verify(&key, force)).map(Choice).map_err(to_py)
   }
 
   /// Verifies many artifacts, several at a time, and carries on past a failure.
@@ -332,6 +314,7 @@ impl PyStore {
   /// Args:
   ///     keys: The artifacts' keys.
   ///     force: Hash every file even when its size and change time are unchanged since the last check.
+  ///     cancel: Stops the check when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     One `(key, how, error)` per key, in the order of `keys`. For an artifact that passed, `how` is `'hashed'`
@@ -345,36 +328,59 @@ impl PyStore {
   /// Example:
   ///     >>> store.verify_many([key], force=True)
   ///     [('5c1f...', 'hashed', None)]
-  #[pyo3(signature = (keys, force = false)
-    -> "list[tuple[str, typing.Literal['hashed', 'stamped'] | None, str | None]]")]
-  fn verify_many(&self, py: Python<'_>, keys: Vec<String>, force: bool) -> PyResult<Vec<VerifiedRow>> {
-    let keys = keys
-      .into_iter()
-      .map(|key| parse_key(&key))
-      .collect::<PyResult<Vec<Key>>>()?;
-    let store = self.inner.clone();
-    let cancel = Cancel::new();
-    let stop = cancel.clone();
+  #[pyo3(signature = (keys: "typing.Sequence[Key]", force = false, *, cancel = None))]
+  fn verify_many(
+    &self,
+    py: Python<'_>,
+    keys: Vec<PyKey>,
+    force: bool,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<Vec<VerifiedRow>> {
+    let keys: Vec<Key> = keys.into_iter().map(|PyKey(key)| key).collect();
+    let cancel = job_cancel(cancel.map(Bound::get));
+    let (body, stop) = (verifying(self.inner.clone(), keys, force), cancel.clone());
 
     // The job itself cannot fail: each artifact's failure is a row of its answer.
-    let rows = run_cancellable(
+    run_cancellable(
       py,
       "verify",
       &cancel,
       |never: Infallible| match never {},
-      move || Ok(store.verify_many(&keys, force, &stop)),
-    )?;
-
-    Ok(
-      rows
-        .into_iter()
-        .map(|(key, row)| match row {
-          Ok(Verification::Hashed) => (key.to_hex(), Some("hashed"), None),
-          Ok(Verification::Stamped) => (key.to_hex(), Some("stamped"), None),
-          Err(error) => (key.to_hex(), None, Some(error.to_string())),
-        })
-        .collect(),
+      move || Ok(body(&stop)),
     )
+  }
+
+  /// Starts `verify_many` and returns its `Task` at once: the artifacts are verified on a Task thread.
+  ///
+  /// It takes `verify_many`'s arguments and its result is `verify_many`'s, from the running loop.
+  ///
+  /// Args:
+  ///     keys: The artifacts' keys.
+  ///     force: Hash every file even when its size and change time are unchanged.
+  ///     cancel: Stops the check when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the rows `verify_many` returns.
+  ///
+  /// Raises:
+  ///     StoreError: One of `keys` is not a key.
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (keys: "typing.Sequence[Key]", force = false, *, cancel = None))]
+  fn start_verify_many(
+    &self,
+    py: Python<'_>,
+    keys: Vec<PyKey>,
+    force: bool,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let keys: Vec<Key> = keys.into_iter().map(|PyKey(key)| key).collect();
+    let body = verifying(self.inner.clone(), keys, force);
+
+    start_thread(py, "verify", job_cancel(cancel.map(Bound::get)), move |cancel| {
+      let rows = body(cancel);
+
+      Ok(Box::new(move |py| Ok(rows.into_pyobject(py)?.into_any().unbind())))
+    })
   }
 
   /// Pins an artifact so garbage collection keeps it and its inputs.
@@ -388,8 +394,8 @@ impl PyStore {
   ///
   /// Example:
   ///     >>> store.pin('kept', key)
-  fn pin(&self, py: Python<'_>, name: &str, key: &str) -> PyResult<()> {
-    let key = parse_key(key)?;
+  fn pin(&self, py: Python<'_>, name: &str, key: PyKey) -> PyResult<()> {
+    let PyKey(key) = key;
 
     py.detach(|| {
       if !self.inner.contains(&key) {
@@ -411,10 +417,10 @@ impl PyStore {
   /// Example:
   ///     >>> store.pins()
   ///     [('kept', '5c1f...')]
-  fn pins(&self, py: Python<'_>) -> PyResult<Vec<(String, String)>> {
+  fn pins(&self, py: Python<'_>) -> PyResult<Vec<(String, PyKey)>> {
     let pins = py.detach(|| self.inner.pins()).map_err(to_py)?;
 
-    Ok(pins.into_iter().map(|(name, key)| (name, key.to_hex())).collect())
+    Ok(pins.into_iter().map(|(name, key)| (name, PyKey(key))).collect())
   }
 
   /// Hashes a file outside the store, once: the result is cached until the file's size or change time moves.
@@ -472,8 +478,8 @@ impl PyStore {
   /// Example:
   ///     >>> store.group_hash(key, 'samples/')
   ///     '2e7ccf5b...'
-  fn group_hash(&self, py: Python<'_>, key: &str, prefix: &str) -> PyResult<String> {
-    let key = parse_key(key)?;
+  fn group_hash(&self, py: Python<'_>, key: PyKey, prefix: &str) -> PyResult<String> {
+    let PyKey(key) = key;
 
     // The group hash is a function of the manifest alone, so the files are neither verified nor fetched.
     let manifest = py.detach(|| self.inner.manifest(&key)).map_err(to_py)?;

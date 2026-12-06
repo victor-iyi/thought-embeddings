@@ -1,9 +1,11 @@
-//! The bootstrap behind every interval, and the scorecard that uses it for every metric and floor.
+//! The bootstrap behind every interval, the scorecard that uses it for every metric and floor, the bits bound over
+//! held-out subjects, and the whole-subject sign flip.
 
 use the::store::Cancel;
 use the::verdict::{
-  Bootstrap, Cosine, FloorSpec, Gallery, GallerySpec, KS, Ranking, ScoringContext, bootstrap_interval, floor_ranking,
-  paired_bootstrap_interval, rank, scorecard,
+  BITS_ALPHA, BITS_CUTS, Bits, Bootstrap, ClusterKey, ClusteredHits, Cosine, FlipOptions, FloorSpec, Gallery,
+  GallerySpec, KS, Ranking, Residual, ScoringContext, SubjectBlocks, bits_lower_bound, bootstrap_interval,
+  floor_ranking, paired_bootstrap_interval, rank, scorecard, subject_sign_flip,
 };
 
 use super::data::{Cohort, Shape};
@@ -44,7 +46,10 @@ fn fold(cohort: &Cohort, cancel: &Cancel) -> Result<(Gallery, Ranking, Floors), 
   Ok((gallery, ranking, floors))
 }
 
-/// The statistics benchmarks: `stats/*` and `scorecard/*`.
+/// The subjects, stimuli and width of the sign-flip benchmark: `2^15` patterns over a Gram of 16 subjects.
+const FLIP_SHAPE: (usize, usize, usize) = (16, 64, 32);
+
+/// The statistics benchmarks: `stats/*`, `scorecard/*`, `bits/*` and `flip/*`.
 pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Cohort>) -> Result<(), BenchError> {
   let cancel = Cancel::new();
   let options = Bootstrap::default();
@@ -100,6 +105,77 @@ pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Co
       )?;
 
       Ok(card)
+    })
+  })?;
+
+  suite.bench("bits/lower-bound/all", |b| {
+    let cohort = lazily(cohort, || Cohort::make(shape))?;
+    let readings = &cohort.readings;
+    let rows = readings.all_rows();
+    let gallery = Gallery::cross_reader(GallerySpec::CrossReader, readings, &rows, &rows)?;
+    let cosine = Cosine::new(&gallery, &cohort.embeddings, &cohort.embeddings)?;
+    let ranking = rank(&gallery, &cosine, &BITS_CUTS, &cancel)?;
+    let cluster: Vec<u32> = ranking.rows.iter().map(|&row| readings.subject(row as usize)).collect();
+    let models = vec!["one model"; readings.subjects().len()];
+
+    // Every query, clustered by subject: one pass per cut, then a bound per cut and the majorant.
+    b.throughput_items(ranking.scored() as u64);
+
+    b.try_iter(|| {
+      let bits = bits_lower_bound(
+        &ClusteredHits {
+          key: ClusterKey::Subject,
+          cluster: &cluster,
+          models: &models,
+          candidates: &ranking.candidates,
+          ks: &ranking.ks,
+          hit_at: &ranking.hit_at,
+          chance: Some(&ranking.chance.hit_at),
+        },
+        BITS_ALPHA,
+      );
+
+      check(
+        matches!(bits, Bits::Bound(_)),
+        "every subject is a cluster of one model",
+      )?;
+
+      Ok(bits)
+    })
+  })?;
+
+  suite.bench("flip/exact/16-subjects", |b| {
+    let (subjects, stimuli, dim) = FLIP_SHAPE;
+    let names: Vec<String> = (0..subjects).map(|s| format!("S{s}")).collect();
+
+    // A shared pattern plus a subject's own, both from a fixed integer mix: no draw, the same every run.
+    let values: Vec<f64> = (0..subjects * stimuli * dim)
+      .map(|at| {
+        let own = u32::try_from((at.wrapping_mul(2_654_435_761) >> 7) % 97).unwrap_or(0);
+        let shared = u32::try_from((at % (stimuli * dim)).wrapping_mul(40_503) % 31).unwrap_or(0);
+
+        (f64::from(own) - 48.0) / 48.0 + (f64::from(shared) - 15.0) / 60.0
+      })
+      .collect();
+    let blocks = SubjectBlocks {
+      subjects: &names,
+      stimuli,
+      dim,
+      values: &values,
+    };
+    let options = FlipOptions::default();
+
+    b.throughput_items(1 << (subjects - 1));
+
+    b.try_iter(|| {
+      let test = subject_sign_flip(&blocks, &Residual::Mean, &options, &cancel)?;
+
+      check(
+        test.exact && test.patterns == 1 << (subjects - 1),
+        "every pattern enumerated",
+      )?;
+
+      Ok(test)
     })
   })
 }

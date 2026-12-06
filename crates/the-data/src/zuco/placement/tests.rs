@@ -1,5 +1,6 @@
 //! Unit tests of `place` on hand-built rows (slices, prefix slices and own segments, the order of the search, and
-//! comparison by bits), and property tests against the definition applied row by row.
+//! comparison by bits), and property tests against the definition applied row by row and of the indexed search
+//! against the plain one.
 
 use proptest::prelude::*;
 
@@ -130,6 +131,29 @@ fn nan_matches_itself_bit_for_bit_and_signed_zeros_differ() {
   assert_eq!(place(&[-0.0, 2.0], &[Some(&buffer)], 2), Placement::Own);
 }
 
+#[test]
+fn an_index_that_does_not_fit_its_buffer_is_ignored_and_the_buffer_searched_in_full() {
+  let buffer = rows(0..10);
+  let segment = rows(4..6);
+  let wrong_length = RowIndex::of(&rows(0..3), 2);
+  let wrong_channels = RowIndex::of(&buffer, 4);
+
+  for index in [&wrong_length, &wrong_channels] {
+    assert_eq!(
+      place_indexed(&segment, &[Some((&buffer[..], index))], 2),
+      Placement::Slice { buffer: 0, start: 4 }
+    );
+  }
+}
+
+#[test]
+fn an_index_holds_the_first_value_of_every_whole_row() {
+  let index = RowIndex::of(&[1.0_f32, 9.0, 2.0, 9.0, 3.0], 2);
+
+  assert_eq!(index.rows(), 2);
+  assert_eq!(index.firsts, [1.0_f32.to_bits(), 2.0_f32.to_bits()]);
+}
+
 /// The definition of [`place`], applied without its one-value-per-row scan: the first candidate, and in it the
 /// earliest row, from which every value equals the segment's, bit for bit, for as long as both last.
 fn by_definition(segment: &[f32], candidates: &[Option<&[f32]>], channels: usize) -> Placement {
@@ -241,5 +265,25 @@ proptest! {
     let expected = if segment.is_empty() { Placement::Own } else { by_definition(&segment, &candidates, channels) };
 
     prop_assert_eq!(place(&segment, &candidates, channels), expected);
+  }
+
+  #[test]
+  fn the_indexed_search_places_any_segment_where_the_plain_one_does(
+    (channels, segment, own, next, previous) in (1_usize..4).prop_flat_map(|channels| {
+      let candidate = || prop::option::of(rows_of(0..8, channels));
+
+      (Just(channels), rows_of(0..5, channels), candidate(), candidate(), candidate())
+    })
+  ) {
+    let candidates = [own.as_deref(), next.as_deref(), previous.as_deref()];
+    let indexes = candidates.map(|candidate| candidate.map(|buffer| RowIndex::of(buffer, channels)));
+
+    let indexed: Vec<_> = candidates
+      .iter()
+      .zip(&indexes)
+      .map(|(buffer, index)| buffer.zip(index.as_ref()))
+      .collect();
+
+    prop_assert_eq!(place_indexed(&segment, &indexed, channels), place(&segment, &candidates, channels));
   }
 }

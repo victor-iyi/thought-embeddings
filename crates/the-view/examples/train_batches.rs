@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   println!(
     "6. fold 1 refuses fold 0's fit: {}",
-    refused.err().map(|e| e.to_string()).unwrap_or_default()
+    refused.err().map_or_default(|e| e.to_string())
   );
 
   // 7. Euclidean alignment per subject: each subject's mean covariance whitened, the held-out one's on its own

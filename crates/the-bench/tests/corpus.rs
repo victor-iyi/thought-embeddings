@@ -14,8 +14,8 @@ use std::process::{Command, ExitCode};
 
 use the::adapter::{Adapter, IngestError, Job, Lowering, Source, Unit};
 use the::ir::{
-  Access, DatasetCard, Event, EventKind, Level, Modality, Paradigm, Provenance, RecordingId, RecordingWriter,
-  SignalForm, StreamKind,
+  Access, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Paradigm, Provenance, RecordingId,
+  RecordingWriter, SignalForm, StreamKind,
 };
 use the::store::{FileEntry, Producer, producer};
 use the_bench::{BenchError, Options, Suite, Throughput, Tracking};
@@ -43,13 +43,13 @@ type CheckResult = Result<(), Box<dyn std::error::Error>>;
 struct StandIn;
 
 impl Adapter for StandIn {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: DATASET.to_owned(),
+      id: const { the::ir::DatasetId::from_static(DATASET) },
       name: "Corpus stand-in".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -123,10 +123,10 @@ impl Adapter for StandIn {
     let samples: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: input.unit.subject.clone(),
+      dataset: const { the::ir::DatasetId::from_static(DATASET) },
+      subject: the::ir::SubjectId::new(input.unit.subject.clone()),
       session: None,
-      task: "read".to_owned(),
+      task: the::ir::TaskId::new("read"),
       run: None,
       aggregate: false,
     };
@@ -236,11 +236,7 @@ fn each_build_runs_in_a_child_and_reports_its_time_heap_max_rss_and_cpu_time() -
 
 /// The outermost process: writes the source folder, runs the parent on it, and removes it.
 fn outermost() -> CheckResult {
-  let res = the::store::workspace_res()?.ok_or("the test runs inside the workspace")?;
-  let parent = res.join("tmp");
-  std::fs::create_dir_all(&parent)?;
-
-  let work = tempfile::tempdir_in(&parent)?;
+  let work = tempfile::tempdir_in(the::store::scratch_root()?)?;
   let folder = work.path().join(DATASET);
   std::fs::create_dir_all(&folder)?;
 

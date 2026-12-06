@@ -1,27 +1,46 @@
 //! # the-lens
 //!
-//! Walks one reading through a checkpoint and reports, as JSON, the word and channel saliency, the encoder's
-//! attention and the latency profile. Every description of the checkpoint is read from the checkpoint itself.
+//! Read-outs of a trained space, from store artifacts alone: no model, no device, no training crate.
 //!
-//! **Status:** not built yet; phase 7 builds it. The crate exists now so that the workspace's dependency graph, the
-//! CLI and the Python package are wired end to end from phase 0. Its only item is [`STATUS`], which `the::CRATES`
-//! lists and `the bench` prints.
+//! - [`labels`]: `lens.labels`, who read what for every row of a run's `train.embeddings`, written when the rows are
+//!   embedded.
+//! - [`projection`]: `lens.projection`, the rows in three dimensions (exact PCA; UMAP, a picture and not evidence).
+//! - [`compare`]: `lens.compare`, linear CKA between two runs' spaces on the readings both hold, with its chance level.
+//! - [`report`]: `lens.report`, the five properties, the probes and the semantic structure, each number with its
+//!   role, basis, chance and rows.
 //!
 //! # Examples
 //!
 //! ```
-//! let status = the_lens::STATUS;
+//! use the_lens::labels::{LABELS_KIND, labels_recipe};
+//! use the_store::Key;
 //!
-//! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
-//! assert!(!status.summary.is_empty());
+//! assert_eq!(labels_recipe(Key::from_bytes([1; 32]))?.kind, LABELS_KIND);
+//! # Ok::<(), the_lens::LensError>(())
 //! ```
 
-use the_store::CrateStatus;
+pub mod compare;
+mod error;
+mod files;
+pub mod labels;
+pub mod pins;
+pub mod probes;
+pub mod projection;
+pub mod properties;
+pub mod report;
+pub mod rsa;
+pub mod space;
 
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-lens",
-  phase: 7,
-  built: false,
-  summary: "Lens: saliency, attention and latency read-outs for one reading",
-};
+pub use error::LensError;
+
+/// A count as a float: counts of rows and pairs stay far below 2^52, where the conversion is exact.
+#[expect(clippy::cast_precision_loss, reason = "counts of rows convert exactly below 2^52")]
+pub(crate) const fn as_f64(count: usize) -> f64 {
+  count as f64
+}
+
+/// A value as stored in f32, the precision of every array a lens artifact writes.
+#[expect(clippy::cast_possible_truncation, reason = "artifacts store f32 by design")]
+pub(crate) const fn as_f32(value: f64) -> f32 {
+  value as f32
+}

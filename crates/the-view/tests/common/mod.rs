@@ -1,6 +1,6 @@
-//! Helpers shared by the view tests: scratch stores of synthetic datasets, one store shared by the tests that only
-//! read, work run on a pool of a given size, every view artifact's content hash, and a deadline for work that could
-//! hang.
+//! Helpers shared by the view tests: scratch stores of synthetic datasets, the small cohort, one store shared by the
+//! tests that only read, work run on a pool of a given size, every view artifact's content hash, and a deadline for
+//! work that could hang.
 //!
 //! Each test binary declares this module `pub`, so a helper that binary leaves unused is not dead code there.
 
@@ -37,6 +37,16 @@ pub fn scratch(datasets: &[(&str, Fixture)]) -> Result<Scratch, Box<dyn Error>> 
   }
 
   Ok((root, store))
+}
+
+/// A [`CohortSize::SMALL`](the_view::testing::CohortSize::SMALL) cohort: four subjects reading, foldable, with several
+/// fixations per word.
+///
+/// # Errors
+///
+/// [`IrError`] if the dataset cannot be built.
+pub fn small_cohort(store: &Store, id: &str) -> Result<Key, IrError> {
+  the_view::testing::cohort(store, id, the_view::testing::CohortSize::SMALL)
 }
 
 /// The store of `datasets` that the tests of one binary share when they only read what views hold. The first test to

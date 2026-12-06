@@ -12,7 +12,7 @@ use the_store::{Artifact, BoxError, Determinism, Outcome, Recipe, Store, StoreEr
 
 /// Parses with two parser versions and asks for the statistic after each.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let scratch = scratch()?;
+  let scratch = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let store = Store::open(scratch.path().join("store"))?;
 
   // 1. Version 1 of the parser, and the statistic computed from its index.
@@ -82,15 +82,4 @@ fn count_lines(index: &Path, dir: &Path) -> Result<(), BoxError> {
   std::fs::write(dir.join("count.txt"), sentences.to_string())?;
 
   Ok(())
-}
-
-/// A temporary directory under the workspace's `res/tmp`, removed when dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

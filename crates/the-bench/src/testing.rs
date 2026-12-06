@@ -14,11 +14,7 @@ pub(crate) type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A temporary folder under the workspace's `res/tmp`, removed when dropped.
 pub(crate) fn scratch() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
-  let res = the::store::workspace_res()?.ok_or("the tests run inside the workspace")?;
-  let parent = res.join("tmp");
-  std::fs::create_dir_all(&parent)?;
-
-  Ok(tempfile::tempdir_in(parent)?)
+  Ok(tempfile::tempdir_in(the::store::scratch_root()?)?)
 }
 
 /// An empty store in a temporary folder; keep the folder as long as the store is used.
@@ -38,12 +34,13 @@ pub(crate) fn machine() -> Machine {
     logical_cores: 10,
     rayon_threads: 10,
     memory_bytes: 24 << 30,
-    profile: "release".to_owned(),
+    profile: crate::machine::Profile::Release,
     rustc: "rustc 1.99.1".to_owned(),
     version: "0.1.0".to_owned(),
     lock: "a".repeat(64),
     commit: "0123456789abcdef".to_owned(),
     dirty: false,
+    accelerator: None,
   }
 }
 
@@ -67,6 +64,7 @@ pub(crate) fn measurement(name: &str, median_ns: f64, mad_ns: f64) -> Measuremen
     }),
     heap_range: Some(Heap::default()),
     process: None,
+    ops: None,
   }
 }
 

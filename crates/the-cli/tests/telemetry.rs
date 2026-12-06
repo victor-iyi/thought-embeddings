@@ -119,7 +119,7 @@ fn a_log_file_that_cannot_be_opened_fails_the_run_before_any_work() -> TestResul
     assert!(!output.status.success(), "{flag}");
 
     assert!(
-      text(&output.stderr).contains(&format!("cannot open {}", path.display())),
+      text(&output.stderr).contains(&format!("cannot open the log file {}", path.display())),
       "{flag}: {}",
       text(&output.stderr)
     );

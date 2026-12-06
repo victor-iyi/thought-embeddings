@@ -2,23 +2,32 @@
 //! and quarantine for a copy that fails.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Store, unique_name};
+use super::{Store, unique_name, write_aside};
 use crate::cancel::Cancel;
-use crate::error::{StoreError, io, json};
+use crate::error::{StoreError, WithCauses, io, json};
 use crate::hashing::hash_files;
 use crate::key::Key;
 use crate::manifest::{self, MANIFEST, Manifest, safe_path};
 use crate::sources::Identity;
 
-/// How a read was verified. Serialised in `snake_case`.
+/// How a read was verified. Serialised in `snake_case`, and named the same way ([`Verification::name`]).
 ///
 /// [`Store::verify`] has an example of both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+///
+/// # Examples
+///
+/// ```
+/// use the_store::Verification;
+///
+/// assert_eq!(Verification::NAMES, ["hashed", "stamped"]);
+/// assert_eq!(Verification::Stamped.to_string(), "stamped");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, crate::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Verification {
   /// Every file was hashed and matched its manifest.
@@ -26,26 +35,6 @@ pub enum Verification {
   /// Every file's size, modification and change times and inode matched the stamp written the last time it was
   /// hashed, so it was not hashed again.
   Stamped,
-}
-
-impl Verification {
-  /// The name this value serialises to: `hashed` or `stamped`.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_store::Verification;
-  ///
-  /// assert_eq!(Verification::Hashed.name(), "hashed");
-  /// assert_eq!(Verification::Stamped.name(), "stamped");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Hashed => "hashed",
-      Self::Stamped => "stamped",
-    }
-  }
 }
 
 /// What a stamp records about one file: size, modification time, and (on Unix) change time and inode.
@@ -101,7 +90,29 @@ impl Store {
   ///
   /// [`StoreError::Corrupt`] naming an extra, missing or mismatched file, and [`StoreError::Io`] if a file cannot be
   /// listed or hashed.
-  pub(super) fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+  pub(crate) fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+    let present = Self::check_listing(manifest, dir)?;
+    let hashed = hash_files(dir, &present)?;
+
+    for (got, want) in hashed.iter().zip(&manifest.files) {
+      if got != want {
+        return Err(StoreError::Corrupt {
+          key: manifest.key,
+          path: want.path.clone(),
+        });
+      }
+    }
+
+    Ok(())
+  }
+
+  /// Lists the files under `dir` and checks that they are the ones `manifest` names; returns the listing.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Corrupt`] naming an extra file (or `(missing file)`), and [`StoreError::Io`] if `dir` cannot be
+  /// listed.
+  pub(super) fn check_listing(manifest: &Manifest, dir: &Path) -> Result<Vec<String>, StoreError> {
     let present = manifest::list_files(dir)?;
     let expected: Vec<&str> = manifest.files.iter().map(|file| file.path.as_str()).collect();
 
@@ -117,18 +128,7 @@ impl Store {
       });
     }
 
-    let hashed = hash_files(dir, &present)?;
-
-    for (got, want) in hashed.iter().zip(&manifest.files) {
-      if got != want {
-        return Err(StoreError::Corrupt {
-          key: manifest.key,
-          path: want.path.clone(),
-        });
-      }
-    }
-
-    Ok(())
+    Ok(present)
   }
 
   /// What a stamp records about each of the artifact's files right now.
@@ -165,17 +165,7 @@ impl Store {
     // reader holds none.
     let temp = self.root.join("tmp").join(format!("stamp-{}", unique_name(key)));
 
-    if let Err(source) = fs::write(&temp, text) {
-      let _ = fs::remove_file(&temp);
-      return Err(StoreError::Io { path: temp, source });
-    }
-
-    if let Err(source) = fs::rename(&temp, &path) {
-      let _ = fs::remove_file(&temp);
-      return Err(StoreError::Io { path, source });
-    }
-
-    Ok(())
+    write_aside(&temp, &path, &text, false)
   }
 
   // Only evidence of corruption quarantines: a file that does not match, an extra or missing file, or a manifest that
@@ -289,21 +279,7 @@ impl Store {
     dir: &Path,
     force: bool,
   ) -> Result<(Manifest, Verification), StoreError> {
-    let (manifest, manifest_hash) = match Manifest::read_hashed_for(dir, key) {
-      Ok(read) => read,
-      // A manifest in another format is left alone on a plain read, and moved aside only when asked to by `force`:
-      // otherwise a single flipped digit would keep the key from ever being produced and every gc refused.
-      Err(error) if unreadable(&error) || (force && matches!(error, StoreError::ManifestFormat { .. })) => {
-        tracing::warn!(%key, %error, "unreadable manifest");
-        self.quarantine(key)?;
-
-        return Err(StoreError::Corrupt {
-          key: *key,
-          path: MANIFEST.to_owned(),
-        });
-      }
-      Err(error) => return Err(error),
-    };
+    let (manifest, manifest_hash) = self.read_or_quarantine(key, dir, force)?;
 
     // Taken before hashing, so a file that changes while it is hashed no longer matches the stamp written below.
     let current = Self::file_stamps(dir, &manifest).ok();
@@ -320,10 +296,32 @@ impl Store {
       return Ok((manifest, Verification::Stamped));
     }
 
-    match Self::check_files(&manifest, dir) {
+    let checked = Self::check_files(&manifest, dir);
+    self.finish_check(key, dir, &manifest, manifest_hash, current, checked)?;
+
+    Ok((manifest, Verification::Hashed))
+  }
+
+  /// Ends a hashing check of `key` under `dir`: a corrupt result quarantines the artifact, any error is returned, and
+  /// a pass writes the stamp from `current` (the files' stamps taken before hashing) or, without them, from now.
+  ///
+  /// # Errors
+  ///
+  /// The error of `checked`, a failed quarantine, and [`StoreError::Io`] or [`StoreError::Json`] if the stamp cannot
+  /// be taken or written.
+  pub(super) fn finish_check(
+    &self,
+    key: &Key,
+    dir: &Path,
+    manifest: &Manifest,
+    manifest_hash: Key,
+    current: Option<Vec<FileStamp>>,
+    checked: Result<(), StoreError>,
+  ) -> Result<(), StoreError> {
+    match checked {
       Ok(()) => {}
       Err(error @ StoreError::Corrupt { .. }) => {
-        self.quarantine(key)?;
+        self.quarantine(key, &manifest_hash)?;
         return Err(error);
       }
       Err(error) => return Err(error),
@@ -331,34 +329,101 @@ impl Store {
 
     let files = match current {
       Some(files) => files,
-      None => Self::file_stamps(dir, &manifest)?,
+      None => Self::file_stamps(dir, manifest)?,
     };
 
-    self.write_stamp(key, manifest_hash, files)?;
-
-    Ok((manifest, Verification::Hashed))
+    self.write_stamp(key, manifest_hash, files)
   }
 
-  /// Moves `key`'s directory to `quarantine/` and drops its stamp; already gone counts as done.
+  /// The manifest of `key` under `dir` and the BLAKE3 of its bytes; a manifest that is evidence of corruption sends
+  /// the artifact to quarantine.
   ///
   /// # Errors
   ///
-  /// [`StoreError::Io`] if the rename fails for a reason other than the directory being gone.
-  fn quarantine(&self, key: &Key) -> Result<(), StoreError> {
+  /// [`StoreError::Corrupt`] for an unreadable manifest (or, with `force`, one in another format), now quarantined;
+  /// otherwise the error of [`Manifest::read_hashed_for`].
+  pub(super) fn read_or_quarantine(&self, key: &Key, dir: &Path, force: bool) -> Result<(Manifest, Key), StoreError> {
+    let (path, text) = Manifest::read_bytes(dir)?;
+
+    match Manifest::parse_hashed_for(&path, &text, key) {
+      Ok(read) => Ok(read),
+      // A manifest in another format is left alone on a plain read, and moved aside only when asked to by `force`:
+      // otherwise a single flipped digit would keep the key from ever being produced and every gc refused.
+      Err(error) if unreadable(&error) || (force && matches!(error, StoreError::ManifestFormat { .. })) => {
+        tracing::warn!(%key, error = %WithCauses(&error), "unreadable manifest");
+        self.quarantine(key, &blake3::hash(&text).into())?;
+
+        Err(StoreError::Corrupt {
+          key: *key,
+          path: MANIFEST.to_owned(),
+        })
+      }
+      Err(error) => Err(error),
+    }
+  }
+
+  // Readers take no lock, so the copy there now may not be the one that failed: another reader may have quarantined
+  // that one and a producer installed a good one while this reader was still hashing. Only the copy whose manifest
+  // the failed check read is moved. The key's lock is not taken: a fetcher reaches this while it holds it.
+  /// Moves `key`'s directory to `quarantine/` and drops its stamp, when its manifest is still the one whose bytes
+  /// hash to `failed` (what the failed check read); already gone, or replaced since, counts as done.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the manifest cannot be read again, or the rename fails, for a reason other than the
+  /// directory being gone.
+  pub(super) fn quarantine(&self, key: &Key, failed: &Key) -> Result<(), StoreError> {
+    // `None`: another reader quarantined it first, or a new copy took its place.
+    if let Some(to) = self.move_to_quarantine(key, &unique_name(key), Some(failed))? {
+      tracing::warn!(%key, quarantined = %to.display(), "artifact failed verification");
+    }
+
+    Ok(())
+  }
+
+  /// The one move into `quarantine/`: renames `key`'s directory to the entry `entry` there, drops the key's stamp and
+  /// returns where the directory went; `None` when there was no directory to move, or `manifest` is given and the
+  /// manifest there now does not hash to it.
+  ///
+  /// `entry` starts with the key, so a sweep of `quarantine/` takes the key's lock before it removes the entry.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the manifest cannot be read, or the rename fails, for a reason other than the directory
+  /// being gone.
+  pub(super) fn move_to_quarantine(
+    &self,
+    key: &Key,
+    entry: &str,
+    manifest: Option<&Key>,
+  ) -> Result<Option<PathBuf>, StoreError> {
     let from = self.object_dir(key);
-    let to = self.root.join("quarantine").join(unique_name(key));
+    let to = self.root.join("quarantine").join(entry);
+
+    if let Some(failed) = manifest {
+      let path = from.join(MANIFEST);
+
+      let now = match fs::read(&path) {
+        Ok(bytes) => Key::from(blake3::hash(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(StoreError::Io { path, source }),
+      };
+
+      if now != *failed {
+        tracing::debug!(%key, "a new copy took the place of the one that failed; it stays");
+        return Ok(None);
+      }
+    }
 
     match fs::rename(&from, &to) {
       Ok(()) => {}
-      // Another reader quarantined it first.
-      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
       Err(source) => return Err(StoreError::Io { path: from, source }),
     }
 
     let _ = fs::remove_file(self.stamp_path(key));
-    tracing::warn!(%key, quarantined = %to.display(), "artifact failed verification");
 
-    Ok(())
+    Ok(Some(to))
   }
 }
 
@@ -394,81 +459,4 @@ fn file_stamp(relative: &str, path: &Path) -> Result<FileStamp, StoreError> {
 }
 
 #[cfg(test)]
-mod tests {
-  use std::sync::atomic::{AtomicUsize, Ordering};
-
-  use super::*;
-  use crate::testing::TestResult;
-  use crate::{Determinism, Producer, Recipe};
-
-  #[test]
-  fn a_verification_is_named_as_it_is_serialised() -> TestResult {
-    for how in [Verification::Hashed, Verification::Stamped] {
-      assert_eq!(serde_json::to_value(how)?, serde_json::json!(how.name()));
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_cancel_that_arrives_mid_run_stops_every_key_after_it() -> TestResult {
-    let keys: Vec<Key> = (0..12_u8).map(|n| Key::from_bytes([n; 32])).collect();
-    let cancel = Cancel::new();
-    let calls = AtomicUsize::new(0);
-
-    // One thread takes the keys in order, so the cancel lands between the sixth key and the seventh.
-    let rows = rayon::ThreadPoolBuilder::new().num_threads(1).build()?.install(|| {
-      each_unless_cancelled(&keys, &cancel, |key| {
-        if calls.fetch_add(1, Ordering::SeqCst) == 5 {
-          cancel.cancel();
-        }
-
-        Ok(*key)
-      })
-    });
-
-    assert_eq!(rows.iter().map(|(key, _)| *key).collect::<Vec<_>>(), keys);
-    assert_eq!(calls.load(Ordering::SeqCst), 6, "no work after the cancel");
-
-    for (n, (key, row)) in rows.iter().enumerate() {
-      match row {
-        Ok(done) => assert!(n < 6 && done == key, "row {n}"),
-        Err(StoreError::Cancelled) => assert!(n >= 6, "row {n}"),
-        Err(error) => return Err(format!("row {n}: {error}").into()),
-      }
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_manifest_that_is_whole_but_wrong_about_a_file_blames_the_file() -> TestResult {
-    let root = tempfile::tempdir()?;
-    let store = Store::open(root.path())?;
-    let recipe = Recipe::new("test.verify", Producer::built_in("test", "1"));
-
-    let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| {
-      fs::write(dir.join("a.txt"), "a")?;
-      Ok(fs::write(dir.join("b.txt"), "b")?)
-    })?;
-
-    // Another hash for `b.txt`, and the output hash that goes with it: the manifest agrees with itself, so only
-    // hashing the files can show it is wrong. Its bytes changed, so the stamp no longer spares that hashing.
-    let mut manifest = artifact.manifest.clone();
-    manifest.files[1].blake3 = Key::from(blake3::hash(b"not b"));
-    manifest.output = manifest::output_hash(&manifest.files);
-    manifest.validate(&artifact.key())?;
-    manifest.write(&artifact.dir)?;
-
-    let verified = store.verify(&artifact.key(), false);
-
-    assert!(
-      matches!(&verified, Err(StoreError::Corrupt { path, .. }) if path == "b.txt"),
-      "{verified:?}"
-    );
-
-    assert!(!store.contains(&artifact.key()), "quarantined");
-
-    Ok(())
-  }
-}
+mod tests;

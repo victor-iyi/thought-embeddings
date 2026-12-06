@@ -50,6 +50,12 @@ impl Gallery {
     let mut gallery = Self::finish(self.spec, queries, universe, self.unlabelled);
     gallery.non_finite_queries = self.non_finite_queries + dropped_queries;
     gallery.non_finite_candidates = self.non_finite_candidates + dropped_candidates;
+    gallery.outside = self.outside;
+
+    // Re-keyed with the facts, as the gallery it came from was.
+    if let Some(words) = &self.words {
+      gallery = gallery.with_words(words.clone());
+    }
 
     Ok(gallery)
   }
@@ -66,6 +72,7 @@ fn finite_side(side: &Side, vectors: &Embeddings) -> Result<(Side, usize), Verdi
       side.subject[index],
       side.stimulus[index],
       side.length[index],
+      side.place[index],
     );
   }
 

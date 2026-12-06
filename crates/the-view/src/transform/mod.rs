@@ -10,18 +10,25 @@
 //! | [`FIT_REPORT`] | JSON | the [`FitReport`]: spec, basis, frame, channels, and what each group saw |
 
 mod build;
+mod clamp;
 mod eigen;
+mod gram;
+mod moments;
+mod partial;
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use the_ir::IrError;
-use the_store::{Key, Npy, Outcome};
+use the_store::{Closed, Key, Npy, Outcome};
 
 use crate::error::ViewError;
 use crate::frame::UNSET;
 use crate::json::read_json;
 use crate::splits::Role;
+
+pub use clamp::Z_CLAMP;
+pub use eigen::symmetric_eigen;
 
 /// The fit groups' file name.
 pub const FIT_GROUPS: &str = "groups.npy";
@@ -38,10 +45,34 @@ pub const FIT_MATRIX: &str = "matrix.npy";
 /// The fit report's file name.
 pub const FIT_REPORT: &str = "fit.json";
 
-// Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump this; the
-// tests pin each transform against an f64 reference.
-/// The fit producer's version.
-pub const FIT_VERSION: u32 = 2;
+// Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump the version
+// of the fits it moves, and only theirs: a bump re-keys every stored fit it covers. The tests pin each transform
+// against an f64 reference, and one stored key of each version against the code that first wrote it.
+/// The fit producer's version for every fit but a pooled alignment: z-scores, and every fit per subject.
+///
+/// # Examples
+///
+/// ```
+/// use the_view::{FIT_VERSION, Fit};
+///
+/// assert_eq!(FIT_VERSION, 3);
+/// assert_eq!((Fit::zscore().version(), Fit::euclidean(0.1).version()), (FIT_VERSION, FIT_VERSION));
+/// ```
+pub const FIT_VERSION: u32 = 3;
+
+// 4: a pooled alignment merges its subjects' stored partials instead of summing the pool's epochs again, which moves
+// its last bits within a pinned tolerance. Its own number, so the fits whose bytes did not move keep their keys.
+/// The fit producer's version for a pooled alignment ([`Per::Pool`] with [`Transform::Euclidean`]).
+///
+/// # Examples
+///
+/// ```
+/// use the_view::{Fit, POOLED_ALIGNMENT_VERSION, Per};
+///
+/// assert_eq!(POOLED_ALIGNMENT_VERSION, 4);
+/// assert_eq!(Fit::euclidean(0.1).per_of(Per::Pool).version(), POOLED_ALIGNMENT_VERSION);
+/// ```
+pub const POOLED_ALIGNMENT_VERSION: u32 = 4;
 
 /// What a fit computes from the samples it sees.
 ///
@@ -62,15 +93,17 @@ pub enum Transform {
   ZScore,
   /// Euclidean alignment: each row multiplied by `R^(-1/2)`, `R` the mean over epochs of each epoch's covariance
   /// (its rows' outer products over their count), first shrunk toward its mean eigenvalue by `shrinkage` (0 to 1).
-  /// A group's aligned epochs then have identity mean covariance.
+  /// A group's aligned epochs then have identity mean covariance. A channel no epoch of the group has data on keeps a
+  /// zero row and column: it enters neither the mean eigenvalue nor the shrinkage, and reads zero once aligned.
   Euclidean {
-    /// How far `R` is pulled toward `trace(R) / channels` times the identity, from 0 (not at all) to 1.
+    /// How far `R` is pulled toward `trace(R) / channels` times the identity on the channels with data, from 0 (not
+    /// at all) to 1.
     shrinkage: f64,
   },
 }
 
 /// Whether a fit pools every subject or fits each subject on its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Per {
   /// One set of parameters for every subject.
@@ -173,6 +206,25 @@ impl Fit {
   pub fn per(&self) -> Per {
     self.per
   }
+
+  /// The producer version the fit's key carries: [`POOLED_ALIGNMENT_VERSION`] for a pooled alignment, which merges
+  /// its subjects' stored partials, and [`FIT_VERSION`] for every other fit.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_view::{FIT_VERSION, Fit, POOLED_ALIGNMENT_VERSION, Per};
+  ///
+  /// assert_eq!(Fit::zscore().per_of(Per::Subject).version(), FIT_VERSION);
+  /// assert_eq!(Fit::euclidean(0.0).per_of(Per::Pool).version(), POOLED_ALIGNMENT_VERSION);
+  /// ```
+  #[must_use]
+  pub fn version(&self) -> u32 {
+    match self.per {
+      Per::Pool if build::merges_partials(self.transform) => POOLED_ALIGNMENT_VERSION,
+      Per::Pool | Per::Subject => FIT_VERSION,
+    }
+  }
 }
 
 /// What one group of a fit saw.
@@ -196,7 +248,7 @@ pub struct FitReport {
   /// What the fit saw, for Verdict.
   pub basis: Basis,
   /// The id of the frame it was fitted in, without its fold: a fit seeing the same epochs in two folds is one fit.
-  pub frame: String,
+  pub frame: Key,
   /// The channels, in order.
   pub channels: Vec<String>,
   /// The rate of the rows it saw, in Hz.
@@ -224,6 +276,8 @@ pub struct Fitted {
   shift: Vec<f32>,
   /// Each group's scale (`groups x channels`) or matrix (`groups x channels x channels`).
   matrix: Vec<f32>,
+  /// The bound every output value is held within, when set ([`Fitted::with_clamp`]).
+  clamp: Option<f32>,
 }
 
 impl Fitted {
@@ -324,6 +378,8 @@ impl Fitted {
         }
       }
     }
+
+    self.clamp_row(row);
   }
 
   /// Reads a built fit.
@@ -374,43 +430,10 @@ impl Fitted {
       channels,
       shift,
       matrix,
+      clamp: None,
     })
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
-    let group = |subject: &str, rows| GroupReport {
-      subject: Some(subject.into()),
-      epochs: 1,
-      rows,
-      skipped: 0,
-    };
-
-    let fitted = Fitted {
-      key: Key::from_bytes([0; 32]),
-      outcome: Outcome::Created,
-      frame: Key::from_bytes([0; 32]),
-      report: FitReport {
-        fit: Fit::zscore().per_of(Per::Subject),
-        basis: Basis::TrainSplit,
-        frame: String::new(),
-        channels: vec!["a".into()],
-        rate_hz: 1.0,
-        groups: vec![group("S1", 10), group("S2", 0)],
-      },
-      groups: vec![0, 1],
-      channels: 1,
-      shift: vec![0.0; 2],
-      matrix: vec![1.0, 0.0],
-    };
-
-    assert_eq!(fitted.group_of(0), Some(0));
-    assert_eq!(fitted.group_of(1), None, "every row of S2 was a gap");
-    assert_eq!(fitted.group_of(2), None, "not fitted");
-  }
-}
+mod tests;

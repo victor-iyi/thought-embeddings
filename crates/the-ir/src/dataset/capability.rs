@@ -3,6 +3,7 @@
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use the_store::Closed;
 
 use crate::error::IrError;
 
@@ -10,7 +11,7 @@ use crate::error::IrError;
 ///
 /// Experiment recipes name the capabilities they need, so a recipe that cannot run on a dataset is refused before
 /// any work starts, not discovered halfway through. Each serialises as its dotted [`name`](Self::name), and parses
-/// from it.
+/// from it; the names are in declaration order, which is also their sort order.
 ///
 /// # Examples
 ///
@@ -23,7 +24,7 @@ use crate::error::IrError;
 /// assert_eq!("gaze.stream".parse::<Capability>().ok(), Some(Capability::GazeStream));
 /// assert!("telepathy".parse::<Capability>().is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 pub enum Capability {
   /// Sentence texts exist.
   #[serde(rename = "text.sentence")]
@@ -58,6 +59,9 @@ pub enum Capability {
   /// Every neural channel of every recording has a position in a stated frame.
   #[serde(rename = "montage.positions")]
   MontagePositions,
+  /// Some recording has an electro-oculogram channel, so the eye movements can be read on their own.
+  #[serde(rename = "channels.eog")]
+  ChannelsEog,
   /// At least two subjects have neural data (aggregate recordings count as none).
   #[serde(rename = "subjects.multi")]
   SubjectsMulti,
@@ -67,72 +71,6 @@ pub enum Capability {
   /// At least two tasks.
   #[serde(rename = "tasks.multi")]
   TasksMulti,
-}
-
-impl Capability {
-  /// Every capability, in declaration order (which is also their sort order).
-  pub const ALL: [Self; 14] = [
-    Self::TextSentence,
-    Self::TextWord,
-    Self::TextLabel,
-    Self::NeuralSentence,
-    Self::NeuralFixation,
-    Self::NeuralWordOnset,
-    Self::NeuralTrial,
-    Self::EventsWord,
-    Self::GazeStream,
-    Self::GazeFeatures,
-    Self::MontagePositions,
-    Self::SubjectsMulti,
-    Self::StimuliShared,
-    Self::TasksMulti,
-  ];
-
-  /// The dotted name used in catalogues, in [`DATASET_JSON`](crate::layout::DATASET_JSON) and on the command line.
-  ///
-  /// See the [`Capability`] example.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::TextSentence => "text.sentence",
-      Self::TextWord => "text.word",
-      Self::TextLabel => "text.label",
-      Self::NeuralSentence => "neural.sentence",
-      Self::NeuralFixation => "neural.fixation",
-      Self::NeuralWordOnset => "neural.word_onset",
-      Self::NeuralTrial => "neural.trial",
-      Self::EventsWord => "events.word",
-      Self::GazeStream => "gaze.stream",
-      Self::GazeFeatures => "gaze.features",
-      Self::MontagePositions => "montage.positions",
-      Self::SubjectsMulti => "subjects.multi",
-      Self::StimuliShared => "stimuli.shared",
-      Self::TasksMulti => "tasks.multi",
-    }
-  }
-
-  /// The capability with this dotted name (such as `neural.sentence`), or `None` when no capability has it.
-  ///
-  /// Names are matched exactly: surrounding whitespace is not trimmed.
-  ///
-  /// See the [`Capability`] example.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|capability| capability.name() == name)
-  }
-}
-
-impl FromStr for Capability {
-  type Err = IrError;
-
-  /// Parses a capability's dotted name, exactly as [`Capability::from_name`] matches it.
-  ///
-  /// # Errors
-  ///
-  /// [`IrError::Invalid`] naming the text when no capability has that name.
-  fn from_str(name: &str) -> Result<Self, IrError> {
-    Self::from_name(name).ok_or_else(|| IrError::invalid("capability", format!("{name:?} is not a capability")))
-  }
 }
 
 /// What an experiment or protocol needs from a dataset: one capability, or several of which any one will do.
@@ -181,6 +119,12 @@ impl Requirement {
       .map(Self)
   }
 
+  /// The requirement any one of `options` meets, in the order given; what [`parse`](Self::parse) builds from text.
+  #[must_use]
+  pub fn any_of(options: &[Capability]) -> Self {
+    Self(options.to_vec())
+  }
+
   /// Whether `capabilities` meet it: whether they hold any one of its options.
   ///
   /// `capabilities` is what a dataset has, such as [`DatasetIndex::capabilities`](crate::DatasetIndex::capabilities).
@@ -202,6 +146,29 @@ impl Requirement {
 impl std::fmt::Display for Requirement {
   /// Writes the options' dotted names joined by `|`, the form [`Requirement::parse`] reads back.
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    AnyOf(&self.0).fmt(f)
+  }
+}
+
+/// Borrowed options of one requirement, written as [`Requirement`] writes them (`a|b`) without building one.
+///
+/// # Examples
+///
+/// ```
+/// use the_ir::{AnyOf, Capability};
+///
+/// let options = [Capability::NeuralFixation, Capability::NeuralWordOnset];
+///
+/// assert_eq!(AnyOf(&options).to_string(), "neural.fixation|neural.word_onset");
+/// assert_eq!(serde_json::to_string(&AnyOf(&options))?, r#""neural.fixation|neural.word_onset""#);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnyOf<'a>(pub &'a [Capability]);
+
+impl std::fmt::Display for AnyOf<'_> {
+  /// Writes the dotted names joined by `|`.
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     // Written straight to the formatter: no list of names and no joined string is built first.
     for (index, capability) in self.0.iter().enumerate() {
       if index > 0 {
@@ -212,6 +179,13 @@ impl std::fmt::Display for Requirement {
     }
 
     Ok(())
+  }
+}
+
+impl Serialize for AnyOf<'_> {
+  /// Writes the one string it displays as.
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(self)
   }
 }
 
@@ -245,102 +219,4 @@ impl<'de> Deserialize<'de> for Requirement {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_requirement_displays_parses_and_serialises_as_one_string() -> Result<(), Box<dyn std::error::Error>> {
-    for text in [
-      "text.word",
-      "neural.fixation|neural.word_onset",
-      "text.word|text.label|gaze.stream",
-    ] {
-      let requirement = Requirement::parse(text)?;
-
-      assert_eq!(requirement.to_string(), text);
-      assert_eq!(text.parse::<Requirement>()?, requirement);
-      assert_eq!(serde_json::to_value(&requirement)?, text);
-      assert_eq!(serde_json::from_value::<Requirement>(text.into())?, requirement);
-    }
-
-    // A catalogue row holds requirements as strings; an unknown capability is refused where it is read.
-    let row: Vec<Requirement> = serde_json::from_str(r#"["stimuli.shared", "neural.trial | neural.sentence"]"#)?;
-    assert_eq!(row[1].options(), [Capability::NeuralTrial, Capability::NeuralSentence]);
-
-    let refused = serde_json::from_str::<Requirement>(r#""neural.trial|psychic""#);
-    assert!(refused.is_err_and(|error| error.to_string().contains("is not a capability")));
-
-    assert!(
-      serde_json::from_str::<Requirement>("3").is_err(),
-      "a requirement is a string"
-    );
-
-    Ok(())
-  }
-
-  #[test]
-  fn every_capability_has_a_unique_name_that_is_its_serde_form() -> serde_json::Result<()> {
-    let mut names = std::collections::BTreeSet::new();
-
-    for capability in Capability::ALL {
-      assert_eq!(Capability::from_name(capability.name()), Some(capability));
-      assert_eq!(serde_json::to_value(capability)?, capability.name());
-      assert_eq!(
-        serde_json::from_value::<Capability>(capability.name().into())?,
-        capability
-      );
-      assert!(names.insert(capability.name()), "{capability:?}");
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn any_one_option_meets_a_requirement() -> Result<(), IrError> {
-    let either = Requirement::parse("neural.fixation|neural.word_onset")?;
-
-    assert!(either.met_by(&[Capability::NeuralWordOnset]));
-    assert!(either.met_by(&[Capability::TextWord, Capability::NeuralFixation]));
-    assert!(!either.met_by(&[Capability::NeuralSentence]));
-    assert!(!either.met_by(&[]));
-
-    Ok(())
-  }
-
-  #[test]
-  fn requirements_trim_names_and_refuse_unknown_or_empty_options() -> Result<(), IrError> {
-    let parsed = Requirement::parse(" text.word |text.label")?;
-
-    assert_eq!(parsed.options(), [Capability::TextWord, Capability::TextLabel]);
-    assert_eq!(parsed.to_string(), "text.word|text.label");
-
-    for text in [
-      "",
-      "text.word|",
-      "|text.word",
-      "text.word||text.label",
-      "neural.fixation|psychic",
-    ] {
-      assert!(
-        matches!(Requirement::parse(text), Err(IrError::Invalid { .. })),
-        "{text:?}"
-      );
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_capability_parses_from_its_exact_name_only() {
-    for capability in Capability::ALL {
-      assert_eq!(capability.name().parse::<Capability>().ok(), Some(capability));
-    }
-
-    for text in ["", " text.word", "Text.Word", "text"] {
-      assert!(
-        matches!(text.parse::<Capability>(), Err(IrError::Invalid { .. })),
-        "{text:?}"
-      );
-    }
-  }
-}
+mod tests;

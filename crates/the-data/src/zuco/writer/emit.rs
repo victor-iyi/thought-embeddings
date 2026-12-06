@@ -24,6 +24,11 @@ pub(super) enum Special {
 impl L2Writer {
   /// What path id `path` means to the sample layout, classifying every path up to it on first use.
   fn special(&mut self, path: u32) -> Special {
+    // A path no pattern has means nothing to the layout; never grow the table up to an id the census does not know.
+    if path as usize >= self.census.paths().len() {
+      return Special::None;
+    }
+
     while self.special.len() <= path as usize {
       let pattern = self.census.pattern(dense(self.special.len()));
 

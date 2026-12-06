@@ -259,9 +259,22 @@ impl L2Writer {
   ///
   /// # Errors
   ///
-  /// [`IngestError::Store`] or [`IngestError::Io`] if writing a column or the value blob fails.
+  /// [`IngestError::Layout`] if the element has more or fewer values than the root struct array has fields (nothing is
+  /// written), [`IngestError::Store`] or [`IngestError::Io`] if writing a column or the value blob fails.
   pub fn push(&mut self, element: StructElement) -> Result<(), IngestError> {
     let index = dense(self.sentences.len());
+
+    if element.values().len() != self.root_fields.len() {
+      return Err(IngestError::Layout {
+        dir: self.dir.clone(),
+        reason: format!(
+          "sentence {index} has {} values, but the root struct array has {} fields",
+          element.values().len(),
+          self.root_fields.len()
+        ),
+      });
+    }
+
     self.slots.clear();
 
     let start = self.eeg_rows;

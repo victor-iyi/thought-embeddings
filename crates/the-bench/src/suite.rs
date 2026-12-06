@@ -37,16 +37,23 @@
 
 use std::collections::HashSet;
 use std::io::IsTerminal as _;
+use std::path::PathBuf;
 
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use the::store::Store;
 
-use crate::alloc::{Heap, Tracking};
+use crate::alloc::Tracking;
 use crate::error::BenchError;
-use crate::measure::{Bencher, Mode, Stats, Throughput, one_sample};
+use crate::machine::Accelerator;
+use crate::measure::{Bencher, Mode, Stats, one_sample};
+// The suite tests name the throughput a benchmark reports through this module.
+#[cfg(test)]
+use crate::measure::Throughput;
 use crate::options::Options;
 use crate::process::{self, ChildLine, ProcessUsage};
 use crate::scratch::{Scratch, ScratchStore};
+
+pub use self::measurement::{BodyResult, Measurement};
 
 /// The most bytes [`Suite::bytes`] makes in quick mode.
 const QUICK_BYTES: usize = 64 << 10;
@@ -58,52 +65,6 @@ const FILL_CHUNK: usize = 64 << 10;
 /// Returns the cursor to the start of the line and erases the line, so the next progress text replaces the last.
 const CLEAR_LINE: &str = "\r\x1b[2K";
 
-/// What one benchmark measured: one row of a report.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Measurement {
-  /// The benchmark's name, `area/thing/variant`.
-  pub name: String,
-  /// The time per iteration.
-  pub time: Stats,
-  /// Iterations timed together in one sample.
-  pub iterations: u64,
-  /// What one iteration gets through, if the benchmark said.
-  pub throughput: Option<Throughput>,
-  /// What one iteration did to the heap, each figure the smallest over the counted runs; `None` when the counting
-  /// allocator is not installed.
-  pub heap: Option<Heap>,
-  /// How far the counted runs disagreed, figure by figure (largest minus smallest); zero for a body whose figures
-  /// are exact, `None` when only one run was counted.
-  #[serde(default)]
-  pub heap_range: Option<Heap>,
-  /// What the operating system says the child used; `None` unless this is a process benchmark.
-  pub process: Option<ProcessUsage>,
-}
-
-/// What a benchmark's closure may return: nothing, or a `Result` whose error fails the suite.
-///
-/// So a closure with no fallible set-up needs no `Ok(())`, and one with fallible set-up can use `?`.
-pub trait BodyResult {
-  /// The closure's result as a `Result`.
-  ///
-  /// # Errors
-  ///
-  /// The closure's own error.
-  fn into_result(self) -> Result<(), BenchError>;
-}
-
-impl BodyResult for () {
-  fn into_result(self) -> Result<(), BenchError> {
-    Ok(())
-  }
-}
-
-impl BodyResult for Result<(), BenchError> {
-  fn into_result(self) -> Self {
-    self
-  }
-}
-
 /// The benchmarks of one area, as they run: it hands out inputs and scratch space and collects the measurements.
 #[derive(Debug)]
 pub struct Suite {
@@ -113,6 +74,10 @@ pub struct Suite {
   options: Options,
   /// Where scratch folders go.
   scratch: Scratch,
+  /// The store of the run, whose compute area holds the device's tuning state; `None` when the run opened none.
+  store: Option<Store>,
+  /// The device the suite ran on, when it was not the CPU backend.
+  accelerator: Option<Accelerator>,
   /// The benchmarks measured so far, in the order they ran.
   measurements: Vec<Measurement>,
   /// Every benchmark name seen, measured or filtered out, to refuse a repeat.
@@ -134,17 +99,22 @@ pub(crate) struct Finished {
   pub(crate) notes: Vec<String>,
   /// Whether a child process ran its benchmark.
   pub(crate) child_ran: bool,
+  /// The device the suite ran on, when it was not the CPU backend.
+  pub(crate) accelerator: Option<Accelerator>,
 }
 
 impl Suite {
-  /// A suite named `name` that runs as `options` say and keeps its scratch folders in `scratch`.
-  pub(crate) fn new(name: &str, options: Options, scratch: Scratch) -> Self {
+  /// A suite named `name` that runs as `options` say, keeps its scratch folders in `scratch` and its device's tuning
+  /// state in `store`, when there is one.
+  pub(crate) fn new(name: &str, options: Options, scratch: Scratch, store: Option<Store>) -> Self {
     let progress = options.child.is_none() && std::io::stderr().is_terminal();
 
     Self {
       name: name.to_owned(),
       options,
       scratch,
+      store,
+      accelerator: None,
       measurements: Vec::new(),
       names: HashSet::new(),
       notes: Vec::new(),
@@ -203,6 +173,25 @@ impl Suite {
     self.scratch.store()
   }
 
+  /// The folder the compute runtime keeps its tuning state in: the store's compute area, else a folder beside the
+  /// run's scratch folders.
+  ///
+  /// # Errors
+  ///
+  /// [`BenchError::Store`] if the store's area cannot be made, and [`BenchError::NoScratch`] with no store outside a
+  /// workspace.
+  pub(crate) fn tuning(&self) -> Result<PathBuf, BenchError> {
+    match &self.store {
+      Some(store) => Ok(store.local(the::store::Area::Compute)?),
+      None => self.scratch.tuning(),
+    }
+  }
+
+  /// Records the device the suite ran on, which the report names; `None` for the CPU backend.
+  pub(crate) fn ran_on(&mut self, accelerator: Option<Accelerator>) {
+    self.accelerator = accelerator;
+  }
+
   /// Adds a line for the reader under the table: a skipped benchmark and why, say.
   pub fn note(&mut self, line: impl Into<String>) {
     self.notes.push(line.into());
@@ -242,9 +231,70 @@ impl Suite {
       heap: timing.heap,
       heap_range: timing.heap_range,
       process: None,
+      ops: timing.ops,
     });
 
     Ok(())
+  }
+
+  /// Measures one benchmark that is too long to repeat: the routine runs once, and that one run is the measurement.
+  ///
+  /// There is no warm-up, no second sample and no counted run, so the heap is not reported. A quick run measures it
+  /// as every benchmark does. Use it for a routine of minutes (a sustained run) or one whose second run would not
+  /// start from the same state.
+  ///
+  /// # Errors
+  ///
+  /// As [`Suite::bench`].
+  pub fn bench_once<R: BodyResult>(
+    &mut self,
+    name: &str,
+    body: impl FnOnce(&mut Bencher<'_>) -> R,
+  ) -> Result<(), BenchError> {
+    if self.options.child.is_some() || !self.claim(name)? {
+      return Ok(());
+    }
+
+    self.announce(name);
+
+    let mode = if self.options.quick {
+      Mode::Quick
+    } else {
+      Mode::TimedOnce
+    };
+    let mut bencher = Bencher::new(name, mode, &self.scratch);
+    let measured = body(&mut bencher).into_result().and_then(|()| bencher.finish());
+    let (timing, throughput) = measured.map_err(|error| failed(name, error))?;
+
+    self.measurements.push(Measurement {
+      name: name.to_owned(),
+      time: timing.stats,
+      iterations: timing.iterations,
+      throughput,
+      heap: timing.heap,
+      heap_range: timing.heap_range,
+      process: None,
+      ops: timing.ops,
+    });
+
+    Ok(())
+  }
+
+  /// The timing of the benchmark `name` if it has been measured in this run: for a suite that says which of two paired
+  /// benchmarks won. `None` for a benchmark the filter skipped.
+  #[must_use]
+  pub fn stats(&self, name: &str) -> Option<&Stats> {
+    self
+      .measurements
+      .iter()
+      .find(|measurement| measurement.name == name)
+      .map(|measurement| &measurement.time)
+  }
+
+  /// The median time per iteration, in nanoseconds, of the benchmark `name`, as [`Suite::stats`] has it.
+  #[must_use]
+  pub fn median_ns(&self, name: &str) -> Option<f64> {
+    self.stats(name).map(|stats| stats.median_ns)
   }
 
   // The parent never calls `body`: each child does, once, so its max RSS belongs to this routine. In a child the code
@@ -314,6 +364,7 @@ impl Suite {
       heap,
       heap_range: None,
       process: timed.usage,
+      ops: None,
     });
 
     Ok(())
@@ -349,6 +400,7 @@ impl Suite {
       measurements: self.measurements,
       notes: self.notes,
       child_ran: self.child_ran,
+      accelerator: self.accelerator,
     }
   }
 }
@@ -406,5 +458,6 @@ pub(crate) fn mix(index: u64) -> u64 {
   word ^ (word >> 31)
 }
 
+mod measurement;
 #[cfg(test)]
 mod tests;

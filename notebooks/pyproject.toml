@@ -1,0 +1,39 @@
+[project]
+name = 'thought-embeddings-notebooks'
+version = '0.1.0'
+description = 'Environment for the thought-embeddings notebooks.'
+requires-python = '>=3.14'
+dependencies = [
+  "ipykernel>=7.4.0",
+  "jupyter-client>=8.10.0",
+  "nbformat>=5.11.1",
+  "numpy>=2.5.5",
+  "plotly>=7.2.0",
+  "polars>=2.2.0",
+]
+
+[project.optional-dependencies]
+maps = [
+  "pacmap>=0.9.1",
+  "umap-learn>=0.6.0",
+]
+# CuPy ships CUDA wheels for Linux and Windows only, so the marker keeps a macOS sync working.
+gpu = [
+  "cupy-cuda13x>=14.2.0; sys_platform == 'linux'",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+  "jupytext>=1.19.7",
+  "pyright>=1.1.414",
+  "pytest>=9.2.0",
+  "ruff>=0.17.6",
+]
+
+# Test files in `tests/the_colab` and `tests/the_notebook` may share a base name, so each is imported by its path.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]

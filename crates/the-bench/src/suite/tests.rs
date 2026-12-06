@@ -5,7 +5,7 @@ use crate::testing::TestResult;
 
 /// A suite called `test` with no scratch space, run as `options` say.
 fn suite(options: Options) -> Suite {
-  Suite::new("test", options, Scratch::under(None))
+  Suite::new("test", options, Scratch::under(None), None)
 }
 
 /// The names of the benchmarks a suite measured, in order.
@@ -66,6 +66,25 @@ fn a_measurement_carries_what_the_benchmark_said_and_what_the_bencher_measured()
 }
 
 #[test]
+fn a_benchmark_run_once_runs_its_routine_once_in_a_full_run_and_can_be_asked_for_its_timing() -> TestResult {
+  let mut suite = suite(Options::default());
+  let mut runs = 0;
+
+  suite.bench_once("area/long", |b| b.iter(|| runs += 1))?;
+
+  assert_eq!(runs, 1, "no warm-up, no second sample, no counted run");
+  assert!(suite.stats("area/long").is_some_and(|stats| stats.samples == 1));
+  assert_eq!(suite.median_ns("area/missing"), None);
+
+  let measured = suite.finish().measurements;
+
+  assert_eq!((measured[0].iterations, measured[0].heap), (1, None));
+  assert_eq!(measured[0].process, None);
+
+  Ok(())
+}
+
+#[test]
 fn a_closure_may_return_nothing_or_a_result() -> TestResult {
   let mut suite = suite(Options::quick());
 
@@ -120,11 +139,13 @@ fn a_failing_benchmark_fails_the_suite_and_the_error_names_it() {
     Ok(())
   });
 
-  let message = set_up.err().map(|error| error.to_string()).unwrap_or_default();
+  let message = set_up
+    .err()
+    .map_or_default(|error| the_store::WithCauses(&error).to_string());
 
   assert_eq!(
     message,
-    "benchmark \"fails/in-set-up\" failed: check failed: the input exists"
+    "benchmark \"fails/in-set-up\" failed: a benchmark's own check did not hold: the input exists"
   );
 
   let routine = suite.bench("fails/in-routine", |b| {
@@ -246,4 +267,24 @@ fn the_suite_knows_its_name_and_its_options() {
   assert_eq!(suite.options(), &Options::full());
   assert!(matches!(suite.scratch_dir(), Err(BenchError::NoScratch)));
   assert!(matches!(suite.scratch_store(), Err(BenchError::NoScratch)));
+}
+
+#[test]
+fn the_tuning_folder_is_the_stores_compute_area_else_beside_the_scratch_folders() -> TestResult {
+  let (root, store) = crate::testing::store()?;
+  let area = store.root().join("local").join("compute");
+  let in_store = Suite::new("test", Options::quick(), Scratch::under(None), Some(store));
+
+  assert_eq!(in_store.tuning()?, area);
+
+  let parent = root.path().join("tmp");
+  let beside = Suite::new("test", Options::quick(), Scratch::under(Some(parent.clone())), None);
+
+  assert_eq!(
+    beside.tuning()?,
+    parent.join(format!("{}compute", crate::scratch::SCRATCH_PREFIX))
+  );
+  assert!(matches!(suite(Options::quick()).tuning(), Err(BenchError::NoScratch)));
+
+  Ok(())
 }

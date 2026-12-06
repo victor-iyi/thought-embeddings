@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use the_store::Closed;
+
 use super::data_type::DataType;
 
 /// The MATLAB class of an array (`mxCELL_CLASS` .. `mxOPAQUE_CLASS`).
@@ -92,7 +94,7 @@ impl fmt::Display for ArrayClass {
   }
 }
 
-/// The ten numeric MATLAB classes.
+/// The ten numeric MATLAB classes; [`ALL`](Self::ALL) is in class-code order, and a name is MATLAB's.
 ///
 /// # Examples
 ///
@@ -105,7 +107,8 @@ impl fmt::Display for ArrayClass {
 /// }
 /// assert_eq!(NumericClass::Int16.data_type(), DataType::Int16);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum NumericClass {
   /// `double`.
   Double,
@@ -130,20 +133,6 @@ pub enum NumericClass {
 }
 
 impl NumericClass {
-  /// Every numeric class, in class-code order.
-  pub const ALL: [Self; 10] = [
-    Self::Double,
-    Self::Single,
-    Self::Int8,
-    Self::UInt8,
-    Self::Int16,
-    Self::UInt16,
-    Self::Int32,
-    Self::UInt32,
-    Self::Int64,
-    Self::UInt64,
-  ];
-
   /// The numeric class with class code `code`, or `None` if `code` is not one of the ten numeric codes (6 to 15).
   #[must_use]
   pub const fn from_code(code: u8) -> Option<Self> {
@@ -194,29 +183,6 @@ impl NumericClass {
       Self::Int64 => DataType::Int64,
       Self::UInt64 => DataType::UInt64,
     }
-  }
-
-  /// MATLAB's name for the class.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Double => "double",
-      Self::Single => "single",
-      Self::Int8 => "int8",
-      Self::UInt8 => "uint8",
-      Self::Int16 => "int16",
-      Self::UInt16 => "uint16",
-      Self::Int32 => "int32",
-      Self::UInt32 => "uint32",
-      Self::Int64 => "int64",
-      Self::UInt64 => "uint64",
-    }
-  }
-}
-
-impl fmt::Display for NumericClass {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(self.name())
   }
 }
 

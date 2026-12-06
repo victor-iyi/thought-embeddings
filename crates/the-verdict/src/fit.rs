@@ -1,5 +1,5 @@
-//! [`Fit`]: the rows anything fitted for a scoring saw, and [`ModelFit`]: the subjects the scored model was trained
-//! on; each checked against what a scoring scores.
+//! [`Fit`]: the rows anything fitted for a scoring saw, and the unit it holds out; [`ModelFit`]: the subjects the
+//! scored model was trained on; each checked against what a scoring scores.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -11,7 +11,8 @@ use crate::{Gallery, Readings, VerdictError};
 /// The rows a transform, a standardisation or a floor was fitted on before scoring.
 ///
 /// A train split never contains a held-out subject (a subject the gallery queries); an enrollment may contain the
-/// held-out subject's calibration readings. Neither may contain a scored query.
+/// held-out subject's calibration readings; a train split over stimuli holds out sentences, so every subject trains
+/// and none of a query's sentence's readings may. None may contain a scored query.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fit {
@@ -28,6 +29,14 @@ pub enum Fit {
     /// The reading rows fitted on.
     rows: Vec<usize>,
   },
+  /// Fitted on the training stimuli's readings, every subject's: the split holds out stimuli (sentences), not
+  /// subjects, and the model was trained on `rows` and selected on `validated`.
+  TrainStimuli {
+    /// The reading rows fitted (and trained) on.
+    rows: Vec<usize>,
+    /// The reading rows the model was selected on: their stimuli are no more held out than the training ones.
+    validated: Vec<usize>,
+  },
 }
 
 impl Fit {
@@ -36,8 +45,34 @@ impl Fit {
   pub fn rows(&self) -> &[usize] {
     match self {
       Self::None => &[],
-      Self::TrainSplit { rows } | Self::Enrollment { rows } => rows,
+      Self::TrainSplit { rows } | Self::Enrollment { rows } | Self::TrainStimuli { rows, .. } => rows,
     }
+  }
+
+  /// The rows of a fit on the training readings: a train split, over subjects or over stimuli; `None` otherwise.
+  #[must_use]
+  pub fn train_rows(&self) -> Option<&[usize]> {
+    match self {
+      Self::TrainSplit { rows } | Self::TrainStimuli { rows, .. } => Some(rows),
+      Self::None | Self::Enrollment { .. } => None,
+    }
+  }
+
+  /// The unit the fit holds out: stimuli for [`Fit::TrainStimuli`], subjects for every other fit.
+  #[must_use]
+  pub const fn held_out(&self) -> HeldOut {
+    if self.holds_out_stimuli() {
+      HeldOut::Stimuli
+    } else {
+      HeldOut::Subjects
+    }
+  }
+
+  /// Whether the fit holds out stimuli rather than subjects: then every query subject trained, and a model is
+  /// checked by the stimuli it saw ([`Fit::check`]), not by the subjects ([`ModelFit::check`]).
+  #[must_use]
+  pub const fn holds_out_stimuli(&self) -> bool {
+    matches!(self, Self::TrainStimuli { .. })
   }
 
   /// What a metric's basis records of the fit.
@@ -45,7 +80,7 @@ impl Fit {
   pub fn basis(&self) -> FitBasis {
     match self {
       Self::None => FitBasis::None,
-      Self::TrainSplit { rows } => FitBasis::TrainSplit { rows: rows.len() },
+      Self::TrainSplit { rows } | Self::TrainStimuli { rows, .. } => FitBasis::TrainSplit { rows: rows.len() },
       Self::Enrollment { rows } => FitBasis::Enrollment {
         calibration: rows.len(),
       },
@@ -107,6 +142,10 @@ impl Fit {
       }
     }
 
+    if let Self::TrainStimuli { rows, validated } = self {
+      check_stimuli(readings, rows, validated, &scored)?;
+    }
+
     Ok(())
   }
 
@@ -145,6 +184,75 @@ impl Fit {
 
     Ok(())
   }
+}
+
+/// The unit a split holds out, which decides what may not be fitted on beside a query: its subject's readings, or
+/// its stimulus's ([`Readings::unit_stimulus`]).
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::{Fit, HeldOut};
+///
+/// assert_eq!(Fit::TrainSplit { rows: vec![0] }.held_out(), HeldOut::Subjects);
+/// assert_eq!(Fit::TrainStimuli { rows: vec![0], validated: vec![] }.held_out(), HeldOut::Stimuli);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeldOut {
+  /// Queries are held-out subjects' readings.
+  #[default]
+  Subjects,
+  /// Queries are every subject's readings of held-out stimuli.
+  Stimuli,
+}
+
+/// Refuses a scored query (a row of `scored`) whose unit stimulus ([`Readings::unit_stimulus`], a word reading's
+/// sentence) is that of a reading of `rows` (trained on) or `validated` (selected on).
+///
+/// # Errors
+///
+/// [`VerdictError::Readings`] for a row past `readings`, [`VerdictError::FitSawQueries`] for the first such query.
+fn check_stimuli(
+  readings: &Readings,
+  rows: &[usize],
+  validated: &[usize],
+  scored: &HashSet<usize>,
+) -> Result<(), VerdictError> {
+  let mut seen = HashSet::with_capacity(rows.len() + validated.len());
+
+  for &row in rows.iter().chain(validated) {
+    if row >= readings.len() {
+      return Err(VerdictError::Readings(format!(
+        "fit row {row} is past the {} readings",
+        readings.len()
+      )));
+    }
+
+    seen.insert(readings.unit_stimulus(row));
+  }
+
+  // Rows rising, so the refusal names the same query whatever the set's order.
+  let mut queries: Vec<usize> = scored.iter().copied().collect();
+  queries.sort_unstable();
+
+  for row in queries {
+    if row >= readings.len() {
+      return Err(VerdictError::Readings(format!(
+        "scored row {row} is past the {} readings",
+        readings.len()
+      )));
+    }
+
+    let stimulus = readings.unit_stimulus(row);
+
+    if stimulus != 0 && seen.contains(&stimulus) {
+      return Err(VerdictError::FitSawQueries(format!(
+        "query row {row} reads stimulus {stimulus:016x}, which the model trained or was selected on"
+      )));
+    }
+  }
+
+  Ok(())
 }
 
 /// What the scored model (the encoder) was trained on, as the caller declares it.
@@ -254,7 +362,7 @@ impl fmt::Display for ModelFit {
       }
       Self::Declared { trained_on } => write!(
         f,
-        "model fit: trained on {} subjects ({}), none scored",
+        "model fit: trained on {} subjects ({})",
         trained_on.len(),
         trained_on.join(", ")
       ),
@@ -290,3 +398,6 @@ impl fmt::Display for FitBasis {
     }
   }
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,6 +14,8 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 
+#[path = "../corpus/mod.rs"]
+mod corpus;
 mod digest;
 mod engine;
 mod frames;
@@ -23,14 +25,13 @@ mod parse;
 mod rebuild;
 mod roundtrip;
 mod segments;
-#[path = "../../../the-adapter/tests/strategies/mod.rs"]
-mod strategies;
 #[path = "../synthetic/mod.rs"]
 mod synthetic;
 
 use std::fs;
 use std::path::Path;
 
+use corpus::parse_to;
 use synthetic::{Noise, SENTENCE, nan, single, structure, text};
 use the_adapter::Job;
 use the_adapter::mat::{MatFile, Value};
@@ -43,11 +44,6 @@ use the_ingest::IngestError;
 fn write_l2(source: &Path, dir: &Path, job: &Job<'_>) -> Result<Written, IngestError> {
   let mut file = fs::File::open(source).unwrap();
   (ZUCO1.read)(&mut file, ReadOrder::FileOrder, source, dir, job)
-}
-
-/// Parses the ZuCo 1.0 file `source` into an L2 artifact in `dir`, by path; returns its report.
-fn parse_to(dir: &Path, source: &Path) -> the_data::zuco::FileReport {
-  ZUCO1.parse_file(source, dir).unwrap()
 }
 
 /// The `sentenceData` of the MAT v5 file at `path`, as the MAT reader returns it whole.

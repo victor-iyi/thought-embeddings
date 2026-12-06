@@ -19,7 +19,7 @@ use the_ir::{IrError, Recording, layout::span};
 use the_store::{Cancel, FileEntry, Key, Npy, NpyTable, NpyWriter, Recipe, producer};
 
 use filter::Polyphase;
-pub(crate) use filter::Ratio;
+pub(crate) use filter::{Ratio, lowpass_cutoff};
 
 use crate::batch::batches;
 use crate::error::ViewError;
@@ -82,11 +82,14 @@ impl Resampled {
   }
 
   /// The output rows of input rows `[offset, offset + rows)` of span `span`, counted from the span's start, as the
-  /// first output row and the count.
+  /// first output row and the count; `None` if they pass the span's output.
+  ///
+  /// The count follows from `rows` alone, never from where the stretch starts, so stretches of one length (the
+  /// windows of an onset spec) have one length after resampling too.
   pub(crate) fn map(&self, span: usize, offset: u64, rows: u64) -> Option<(usize, usize)> {
     let row = self.spans.rows().get(span)?;
-    let (first, end) = (self.ratio.at(offset), self.ratio.at(offset + rows));
-    let count = end - first;
+    let (first, count) = (self.ratio.at(offset), self.ratio.at(rows));
+    let end = first.checked_add(count)?;
 
     // The mapped stretch lies inside the span's output, which the check at open proved lies in the samples.
     (end <= row[resampled_span::ROWS].cast_unsigned()).then(|| {
@@ -182,18 +185,24 @@ struct Piece {
   rows: u64,
 }
 
-/// Writes `recording`'s stream `stream` resampled by `ratio` into `dir`.
+/// Writes `recording`'s stream `stream` resampled by `ratio`, low-passed at `lowpass_hz` when given, into `dir`.
 ///
 /// Spans are cut into pieces of at most [`PIECE_ROWS`] output rows; a batch of pieces is computed on all cores and
 /// appended in order, so the bytes do not depend on the thread count. `cancel` is polled before each batch and piece.
 fn write(
   recording: &Recording,
   stream: usize,
-  ratio: Ratio,
+  (ratio, lowpass_hz): (Ratio, Option<f64>),
   cancel: &Cancel,
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
-  let filter = Polyphase::new(ratio);
+  let rate_hz = recording.streams()[stream].meta.rate_hz;
+  let cutoff = lowpass_hz
+    .map(|hz| lowpass_cutoff(ratio, rate_hz, hz))
+    .transpose()
+    .map_err(ViewError::Request)?
+    .flatten();
+  let filter = Polyphase::with_cutoff(ratio, cutoff);
   let channels = recording.streams()[stream].meta.montage.channels.len();
   let spans = recording.spans(stream)?;
 
@@ -253,13 +262,28 @@ fn write(
 }
 
 impl View {
-  /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by `ratio`:
-  /// built on all cores the first time, mapped after.
+  // A build ends in a publish (a durable commit of several flushes) that needs no core, so a caller resampling
+  // several recordings starts the next one as soon as this one's samples are computed.
+  /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by the
+  /// ratio, low-passed at the cutoff in Hz when one is given: built on all cores the first time, mapped after.
+  ///
+  /// `computed` is called once the samples are computed and only the publish is left, from the thread that built
+  /// them, and again when this returns `Ok`: a caller that waits for the first call keeps it and ignores the second.
+  /// It is not called when the build fails.
   ///
   /// # Errors
   ///
   /// As the store and the IR fail.
-  pub(crate) fn resampled(&self, position: usize, stream: usize, ratio: Ratio) -> Result<Arc<Resampled>, ViewError> {
+  pub(crate) fn resampled(
+    &self,
+    position: usize,
+    stream: usize,
+    (ratio, lowpass_hz): (Ratio, Option<f64>),
+    computed: &(dyn Fn() + Sync),
+  ) -> Result<Arc<Resampled>, ViewError> {
+    #[cfg(test)]
+    let _flight = self.flights.enter_flight();
+
     self.cancel().check()?;
 
     let entry = &self.dataset().index().recordings[position];
@@ -267,22 +291,84 @@ impl View {
     let meta = &recording.streams()[stream].meta;
     let channels = meta.montage.channels.len();
 
-    let recipe = Recipe::new("view.resampled", producer!("the-view/resampled", RESAMPLED_VERSION))
-      .input(entry.key)
-      .params(&(&meta.name, ratio.up, ratio.down))?;
+    // A low-pass joins the parameters only when given, so every resampled stream without one keeps its key.
+    let recipe = Recipe::new("view.resampled", producer!("the-view/resampled", RESAMPLED_VERSION)).input(entry.key);
+    let recipe = match lowpass_hz {
+      None => recipe.params(&(&meta.name, ratio.up, ratio.down))?,
+      Some(hz) => recipe.params(&(&meta.name, ratio.up, ratio.down, hz))?,
+    };
 
     let (artifact, _) = produce(self.store(), &recipe, |dir| {
-      write(&recording, stream, ratio, self.cancel(), dir)
+      let written = {
+        #[cfg(test)]
+        let _computing = self.flights.enter_compute();
+
+        write(&recording, stream, (ratio, lowpass_hz), self.cancel(), dir)
+      };
+
+      if written.is_ok() {
+        computed();
+      }
+
+      written
     })?;
 
     let spans = recording.spans(stream)?.len();
 
-    Ok(Arc::new(Resampled::open(
-      &artifact.dir,
-      artifact.key(),
-      ratio,
-      channels,
-      spans,
-    )?))
+    let opened = Arc::new(Resampled::open(&artifact.dir, artifact.key(), ratio, channels, spans)?);
+
+    computed();
+
+    Ok(opened)
+  }
+}
+
+/// How many resampling builds ran at once, and how many were in flight (asked for and not yet returned), and the
+/// most of each seen: what the tests of a frame's pipeline read.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct Flights {
+  /// Builds computing samples now.
+  computing: std::sync::atomic::AtomicUsize,
+  /// Calls of [`View::resampled`] under way now.
+  in_flight: std::sync::atomic::AtomicUsize,
+  /// The most builds seen computing at once.
+  pub(crate) most_computing: std::sync::atomic::AtomicUsize,
+  /// The most calls seen in flight at once.
+  pub(crate) most_in_flight: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl Flights {
+  /// Counts one more build computing until the guard drops.
+  fn enter_compute(&self) -> Leave<'_> {
+    Leave::enter(&self.computing, &self.most_computing)
+  }
+
+  /// Counts one more call in flight until the guard drops.
+  fn enter_flight(&self) -> Leave<'_> {
+    Leave::enter(&self.in_flight, &self.most_in_flight)
+  }
+}
+
+/// Takes one off a [`Flights`] counter when dropped.
+#[cfg(test)]
+struct Leave<'a>(&'a std::sync::atomic::AtomicUsize);
+
+#[cfg(test)]
+impl<'a> Leave<'a> {
+  /// One more on `now`, with `most` raised to it.
+  fn enter(now: &'a std::sync::atomic::AtomicUsize, most: &std::sync::atomic::AtomicUsize) -> Self {
+    let held = now.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    most.fetch_max(held, std::sync::atomic::Ordering::SeqCst);
+
+    Self(now)
+  }
+}
+
+#[cfg(test)]
+impl Drop for Leave<'_> {
+  fn drop(&mut self) {
+    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
   }
 }

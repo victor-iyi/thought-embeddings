@@ -1,7 +1,8 @@
 //! Band power: for every epoch of a [`Frame`](crate::Frame), each channel's mean envelope in each frequency band.
 //!
-//! Each span is band-passed whole, in the frequency domain (zero-phase, raised-cosine edges), turned into its analytic
-//! signal (Hilbert) and its envelope averaged over each epoch's rows. Envelopes are never stored: only the per-epoch
+//! Each run of valid rows is band-passed in the frequency domain (zero-phase, raised-cosine edges), whole or, when
+//! longer than a block, in blocks that overlap by the filter's tail; turned into its analytic signal (Hilbert); and its
+//! envelope averaged over each epoch's rows. Envelopes are never stored: only the per-epoch
 //! values are, one artifact per (frame without its fold, [`Bands`]).
 //!
 //! | File | Shape, dtype | What |
@@ -10,19 +11,23 @@
 //! | [`BAND_ROWS`] | `(epochs,)` u32 | each epoch's row of the epochs table: the frame's epochs, rising |
 //! | [`BAND_REPORT`] | JSON | the [`BandReport`]: bands, channels, rate, and epochs left NaN |
 
+mod blocks;
 mod build;
 mod kernel;
+mod stft;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use the_ir::IrError;
-use the_store::{Key, Npy, NpyTable, Outcome};
+use the_store::{Closed, Key, Npy, NpyTable, Outcome};
 
 use crate::error::ViewError;
 use crate::json::read_json;
 use crate::table::{flat, open_flat};
+
+pub use stft::{MAX_BAND_ROWS, MAX_FRAMES, MAX_NFFT, MIN_NFFT, Spectrogram, band_power, spectrogram};
 
 /// The band power values' file name.
 pub const BAND_VALUES: &str = "values.npy";
@@ -36,7 +41,7 @@ pub const BAND_REPORT: &str = "bands.json";
 // Closures hash no source code, so a change to what band power computes for the same frame and bands must bump this;
 // the kernel's tests and the NumPy comparison pin it.
 /// The band power producer's version.
-pub const BAND_POWER_VERSION: u32 = 1;
+pub const BAND_POWER_VERSION: u32 = 2;
 
 /// One frequency band, in Hz.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,7 +67,7 @@ impl Band {
 }
 
 /// What is averaged over an epoch's rows: the envelope (amplitude) or its square (power).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Measure {
   /// The analytic signal's magnitude.

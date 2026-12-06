@@ -1,4 +1,4 @@
-//! The report: one entry per test binary, as a table on standard output and as JSON for CI to keep.
+//! The report: one entry per test binary, bench target and example, as a table on standard output and as JSON for CI to keep.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::budgets::{MIB, Verdict};
 use crate::error::{GuardError, io_at};
+use crate::fsio::write_atomic;
 
 /// What happened to one binary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +52,38 @@ const fn calibrated_by_default() -> bool {
   true
 }
 
+/// How much work the run did that could have been done twice: exact counts, not timings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+  /// `cargo test --no-run` invocations.
+  pub test_builds: u32,
+  /// `cargo build --examples` invocations.
+  pub example_builds: u32,
+  /// `git ls-files` calls.
+  pub tracked_listings: u32,
+  /// Passes over the contents of the tracked tree.
+  pub tree_digests: u32,
+  /// Example runs started.
+  pub examples: u32,
+}
+
+impl Work {
+  /// The one line the table closes with.
+  #[must_use]
+  pub fn line(&self) -> String {
+    let counted = |count: u32, noun: &str| format!("{count} {noun}{}", if count == 1 { "" } else { "s" });
+
+    format!(
+      "work: {}, {}, {} git ls-files, {}; {}",
+      counted(self.test_builds, "test build"),
+      counted(self.example_builds, "example build"),
+      self.tracked_listings,
+      counted(self.tree_digests, "tree digest"),
+      counted(self.examples, "example"),
+    )
+  }
+}
+
 /// The whole run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -62,8 +95,11 @@ pub struct Report {
   pub max_running: usize,
   /// Whether this run rewrote the budgets, in which case memory verdicts do not fail it.
   pub update_budgets: bool,
-  /// One entry per binary, sorted by key.
+  /// One entry per binary, bench target and example, sorted by key.
   pub entries: Vec<Entry>,
+  /// What the run did once; a report written before this was counted reads as all zeros.
+  #[serde(default)]
+  pub work: Work,
 }
 
 impl Report {
@@ -156,6 +192,9 @@ impl Report {
       );
     }
 
+    text.push_str(&self.work.line());
+    text.push('\n');
+
     text
   }
 
@@ -171,7 +210,7 @@ impl Report {
 
     let text = serde_json::to_string_pretty(self).map_err(|error| GuardError::Measure(error.to_string()))?;
 
-    std::fs::write(path, text + "\n").map_err(io_at(path.display()))
+    write_atomic(path, text + "\n")
   }
 
   /// How many entries have this outcome.

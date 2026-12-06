@@ -17,19 +17,19 @@
 //! use std::path::Path;
 //!
 //! use the_adapter::{Adapter, IngestError, Job, Lowering, Source, Unit};
-//! use the_ir::{Access, DatasetCard, Modality, Paradigm};
+//! use the_ir::{Access, DatasetCard, DatasetId, Modality, Paradigm};
 //! use the_store::{FileEntry, Producer, producer};
 //!
 //! struct Notes;
 //!
 //! impl Adapter for Notes {
-//!   fn id(&self) -> &'static str {
-//!     "notes"
+//!   fn id(&self) -> &'static DatasetId {
+//!     const { &DatasetId::from_static("notes") }
 //!   }
 //!
 //!   fn card(&self) -> DatasetCard {
 //!     DatasetCard {
-//!       id: "notes".into(),
+//!       id: DatasetId::from_static("notes"),
 //!       name: "Notes".into(),
 //!       version: "1".into(),
 //!       modality: Modality::Eeg,
@@ -95,7 +95,7 @@ mod verify;
 
 use std::path::Path;
 
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Artifact, FileEntry, Producer};
 
 pub use job::Job;
@@ -117,7 +117,7 @@ pub struct Lowering<'a> {
 /// One dataset's adapter: the only dataset-specific code the engine runs.
 pub trait Adapter: Sync {
   /// The dataset's id (`alice-eeg`), as `datasets/registry.toml` lists it.
-  fn id(&self) -> &'static str;
+  fn id(&self) -> &'static DatasetId;
 
   /// The dataset's card: provenance, licence and what the source already did to the data.
   fn card(&self) -> DatasetCard;
@@ -204,4 +204,16 @@ pub trait Adapter: Sync {
     dir: &Path,
     job: &Job<'_>,
   ) -> Result<Vec<FileEntry>, IngestError>;
+
+  /// The files `unit` reads, relative to the source folder as [`Adapter::place`] writes them
+  /// (`Matlab files/resultsZAB_SR.mat`).
+  ///
+  /// A build that runs while its files download starts a unit once every file named here is in place. The default,
+  /// an empty list, means "every file of the fetch": such a unit waits for the whole fetch, since its parse or its
+  /// lowering may read a file it shares with other units.
+  fn unit_sources(&self, unit: &Unit) -> Vec<String> {
+    let _ = unit;
+
+    Vec::new()
+  }
 }

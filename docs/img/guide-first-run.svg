@@ -1,0 +1,202 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 396" width="960" height="396" role="img" aria-labelledby="guide-first-run-title guide-first-run-desc">
+  <title id="guide-first-run-title">The first run: the commands typed in a terminal, and the folders each one fills</title>
+  <desc id="guide-first-run-desc">An animated loop of fourteen seconds. On the left a terminal types the first-run commands one after another: cargo build of the-cli, the demo_workspace example writing res/demo, a cd into it with an alias for the binary, unset THE_STORE, the train plan command, which prints a plan of six pending runs, and the train run command, which fills a training bar, then prints that the run finished and that it cleared 0 of 7 floors. The same run command is typed again and prints hit. On the right a folder tree fills as each command finishes, a dot carrying the result across: the binary target/debug/the appears; then res/demo with its catalogue, its model registry and its store, whose first drawer holds the datasets demo and demo-trials and the text encoder tiny-bert; the plan adds six pending cells, S1 to S6; S1 fills while it trains and its report is filed; when the command runs again, the S1 tile is outlined in green and a label says hit: nothing trains. At the end of the loop the terminal and the folders fade out together. In a still frame every line is typed and every folder is filled.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .line { font-size: 11.5px; }
+    .crate { font-size: 10.5px; }
+    .small { font-size: 10.5px; }
+    .bold { font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #8c959f; stroke-width: 1; }
+    .folder { fill: #ddf4ff; stroke: #54aeff; stroke-width: 1; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .term { fill: #f6f8fa; stroke: #d1d9e0; }
+    .term-bg { fill: #f6f8fa; }
+    .bar { fill: #eff2f5; }
+    .dot { fill: #d1d9e0; }
+    .track { fill: #eff2f5; stroke: #d1d9e0; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .pending { fill: none; stroke: #8c959f; stroke-width: 1.2; stroke-dasharray: 3 3; }
+
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.4; }
+    .train-fill { fill: #bf8700; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag, .arch-fill { fill: #8250df; }
+    .alert-tag { fill: #bc4c00; }
+    .hit-ring { fill: none; stroke: #1a7f37; stroke-width: 2; }
+    .pulse { fill: #0969da; opacity: 0; }
+    .on-accent { fill: #ffffff; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #656c76; }
+      .folder { fill: #121d2f; stroke: #1f6feb; }
+      .faint-line { stroke: #3d444d; }
+      .term { fill: #151b23; stroke: #3d444d; }
+      .term-bg { fill: #151b23; }
+      .bar { fill: #212830; }
+      .dot { fill: #3d444d; }
+      .track { fill: #212830; stroke: #3d444d; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .pending { stroke: #656c76; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .eval-line { stroke: #3fb950; }
+      .train-fill { fill: #d29922; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag, .arch-fill { fill: #ab7df8; }
+      .alert-tag { fill: #db6d28; }
+      .hit-ring { stroke: #3fb950; }
+      .pulse { fill: #4493f8; }
+      .on-accent { fill: #0d1117; }
+    }
+
+    /* One loop of 14 s: each command types, its output appears and its dot files the result on the right;
+       12.9 s to 13.4 s fades the screen and the folders out, so the loop starts from an empty workspace. */
+    .cover, .appear, .grow, .hop { animation-duration: 14s; animation-iteration-count: infinite; animation-timing-function: linear; }
+    .appear, .hop { animation-timing-function: ease-out; }
+    .grow { transform-box: fill-box; transform-origin: left center; }
+    .fadeout { animation: fadeout 14s linear infinite; }
+    @keyframes fadeout { 0%, 92.14% { opacity: 1; } 95.71%, 96.43% { opacity: 0; } 97.14%, 100% { opacity: 1; } }
+    .l0 { animation-name: l0; }
+    .l1 { animation-name: l1; }
+    .l2 { animation-name: l2; }
+    .l3 { animation-name: l3; }
+    .l4 { animation-name: l4; }
+    .l5 { animation-name: l5; }
+    .l6 { animation-name: l6; }
+    .l7 { animation-name: l7; }
+    .l8 { animation-name: l8; }
+    .l9 { animation-name: l9; }
+    .l10 { animation-name: l10; }
+    .l11 { animation-name: l11; }
+    .l7b { animation-name: l7b; }
+    .f0 { animation-name: f0; }
+    .f1 { animation-name: f1; }
+    .f2 { animation-name: f2; }
+    .f3 { animation-name: f3; }
+    .s1 { animation-name: s1; }
+    .s1t { animation-name: s1t; }
+    .h0 { animation-name: h0; }
+    .h1 { animation-name: h1; }
+    .d0 { animation-name: d0; }
+    .d1 { animation-name: d1; }
+    .d2 { animation-name: d2; }
+    .d3 { animation-name: d3; }
+    .d4 { animation-name: d4; }
+
+    @keyframes l0 { 0%, 2.14% { transform: translateX(-548px); } 6.07%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l1 { 0%, 10% { transform: translateX(-548px); } 13.93%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l2 { 0%, 18.57% { transform: translateX(-548px); } 22.50%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l3 { 0%, 23.57% { transform: translateX(-548px); } 27.50%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l4 { 0%, 28.57% { transform: translateX(-548px); } 32.50%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l5 { 0%, 35.71% { opacity: 0; } 37.14%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes l6 { 0%, 41.43% { transform: translateX(-548px); } 45.36%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l7b { 0%, 47.14% { opacity: 0; } 47.86%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes l7 { 0%, 47.86% { transform: scaleX(0); } 61.43%, 95.71% { transform: scaleX(1); } 96.07%, 100% { transform: scaleX(0); } }
+    @keyframes l8 { 0%, 62.86% { opacity: 0; } 64.29%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes l9 { 0%, 65% { opacity: 0; } 66.43%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes l10 { 0%, 71.43% { transform: translateX(-548px); } 75.36%, 95.71% { transform: translateX(0); } 96.07%, 100% { transform: translateX(-548px); } }
+    @keyframes l11 { 0%, 78.57% { opacity: 0; } 80%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes f0 { 0%, 7.86% { opacity: 0; } 10.36%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes f1 { 0%, 16.43% { opacity: 0; } 18.93%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes f2 { 0%, 35.71% { opacity: 0; } 38.21%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes f3 { 0%, 64.29% { opacity: 0; } 66.79%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes s1 { 0%, 47.86% { transform: scaleX(0); } 61.43%, 95.71% { transform: scaleX(1); } 96.07%, 100% { transform: scaleX(0); } }
+    @keyframes s1t { 0%, 60.71% { opacity: 0; } 62.14%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes h0 { 0%, 78.57% { opacity: 0; } 80.36%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes h1 { 0%, 79.29% { opacity: 0; } 81.43%, 95.71% { opacity: 1; } 96.07%, 100% { opacity: 0; } }
+    @keyframes d0 { 0%, 6.07% { opacity: 0; transform: translate(0, 0); } 6.43% { opacity: 1; transform: translate(0, 0); } 9.64% { opacity: 1; transform: translate(66px, 15px); } 10.36% { opacity: 0; transform: translate(66px, 15px); } 10.71%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes d1 { 0%, 13.93% { opacity: 0; transform: translate(0, 0); } 14.29% { opacity: 1; transform: translate(0, 0); } 17.50% { opacity: 1; transform: translate(66px, 25px); } 18.21% { opacity: 0; transform: translate(66px, 25px); } 18.57%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes d2 { 0%, 32.50% { opacity: 0; transform: translate(0, 0); } 32.86% { opacity: 1; transform: translate(0, 0); } 36.07% { opacity: 1; transform: translate(82px, 127px); } 36.79% { opacity: 0; transform: translate(82px, 127px); } 37.14%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes d3 { 0%, 45.36% { opacity: 0; transform: translate(0, 0); } 45.71% { opacity: 1; transform: translate(0, 0); } 48.93% { opacity: 1; transform: translate(82px, 85px); } 49.64% { opacity: 0; transform: translate(82px, 85px); } 50%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes d4 { 0%, 75.36% { opacity: 0; transform: translate(0, 0); } 75.71% { opacity: 1; transform: translate(0, 0); } 78.93% { opacity: 1; transform: translate(82px, 1px); } 79.64% { opacity: 0; transform: translate(82px, 1px); } 80%, 100% { opacity: 0; transform: translate(0, 0); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <clipPath id="guide-first-run-screen">
+      <rect x="25" y="75" width="561" height="312"/>
+    </clipPath>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="395" rx="14"/>
+  <g transform="translate(0 -28)">
+
+  <!-- the terminal: a title bar, then the commands of the first run as they are typed -->
+  <rect class="term" x="24" y="48" width="562" height="340" rx="10"/>
+  <path class="bar" d="M24.5 74 V58 a9.5 9.5 0 0 1 9.5 -9.5 H576 a9.5 9.5 0 0 1 9.5 9.5 V74 Z"/>
+  <circle class="dot" cx="42" cy="61" r="4.5"/>
+  <circle class="dot" cx="57" cy="61" r="4.5"/>
+  <circle class="dot" cx="72" cy="61" r="4.5"/>
+  <g class="fadeout" clip-path="url(#guide-first-run-screen)">
+    <text class="ink mono line" x="44" y="98"><tspan class="eval-tag">$</tspan> cargo build -p the-cli</text>
+    <rect class="term-bg cover l0" x="588" y="85" width="540" height="18"/>
+    <text class="ink mono line" x="44" y="119"><tspan class="eval-tag">$</tspan> cargo run -p the --example demo_workspace -- res/demo</text>
+    <rect class="term-bg cover l1" x="588" y="106" width="540" height="18"/>
+    <text class="ink mono line" x="44" y="140"><tspan class="eval-tag">$</tspan> cd res/demo &amp;&amp; alias the=../../target/debug/the</text>
+    <rect class="term-bg cover l2" x="588" y="127" width="540" height="18"/>
+    <text class="ink mono line" x="44" y="161"><tspan class="eval-tag">$</tspan> unset THE_STORE</text>
+    <rect class="term-bg cover l3" x="588" y="148" width="540" height="18"/>
+    <text class="ink mono line" x="44" y="182"><tspan class="eval-tag">$</tspan> the train plan demo --dataset demo --arms base --seeds 1</text>
+    <rect class="term-bg cover l4" x="588" y="169" width="540" height="18"/>
+    <text class="sub mono line appear l5" x="58" y="203">plan demo/demo/loso: 6 run(s), each pending</text>
+    <text class="ink mono line" x="44" y="224"><tspan class="eval-tag">$</tspan> the train run demo --dataset demo --held-out S1 --seed 1</text>
+    <rect class="term-bg cover l6" x="588" y="211" width="540" height="18"/>
+    <rect class="track appear l7b" x="58" y="237" width="290" height="8" rx="4"/>
+    <rect class="train-fill grow l7" x="58" y="237" width="290" height="8" rx="4"/>
+    <text class="sub mono line appear l8" x="58" y="266">finished demo/base/demo/loso/S1/1</text>
+    <text class="alert-tag mono line appear l9" x="58" y="287">floors: 0 of 7 cleared</text>
+    <text class="ink mono line" x="44" y="308"><tspan class="eval-tag">$</tspan> the train run demo --dataset demo --held-out S1 --seed 1</text>
+    <rect class="term-bg cover l10" x="588" y="295" width="540" height="18"/>
+    <text class="eval-tag mono line bold appear l11" x="58" y="329">hit demo/base/demo/loso/S1/1</text>
+  </g>
+
+  <!-- the folders: the workspace on the right, filled as each command finishes -->
+  <rect class="card" x="604" y="48" width="332" height="340" rx="12"/>
+  <path class="folder" d="M626 73 h6 l2 2 h8 v10 h-16 Z"/>
+  <text class="ink mono crate bold" x="648" y="83">thought-embeddings/</text>
+  <text class="sub sans small" x="776" y="83">the workspace</text>
+  <g class="fadeout">
+  <g class="appear f0"><line class="faint-line" x1="634" y1="88" x2="634" y2="140"/><line class="faint-line" x1="634" y1="112" x2="646" y2="112"/><rect class="arch-tint" x="649" y="102" width="14" height="14" rx="3"/><path class="arch-fill" d="M654 106 l5 3 l-5 3 Z"/><text class="ink mono crate" x="670" y="113">target/debug/the</text></g>
+  <g class="appear f1"><line class="faint-line" x1="634" y1="140" x2="646" y2="140"/><path class="folder" d="M648 136 h6 l2 2 h8 v10 h-16 Z"/><text class="ink mono crate bold" x="670" y="141">res/demo/</text><line class="faint-line" x1="656" y1="150" x2="656" y2="212"/><line class="faint-line" x1="656" y1="164" x2="668" y2="164"/><path class="sheet" d="M671 158 h8 l4 4 v10 h-12 Z"/><path class="faint-line" d="M679 158 v4 h4"/><text class="ink mono crate" x="688" y="165">experiments/catalog.toml</text><line class="faint-line" x1="656" y1="188" x2="668" y2="188"/><path class="sheet" d="M671 182 h8 l4 4 v10 h-12 Z"/><path class="faint-line" d="M679 182 v4 h4"/><text class="ink mono crate" x="688" y="189">models/registry.toml</text><line class="faint-line" x1="656" y1="212" x2="668" y2="212"/><path class="folder" d="M670 208 h6 l2 2 h8 v10 h-16 Z"/><text class="ink mono crate" x="692" y="213">res/store/</text><rect class="cabinet" x="656" y="222" width="276" height="152" rx="9"/><rect class="drawer" x="664" y="230" width="260" height="36" rx="5"/><rect class="data-tint" x="672" y="239" width="52" height="18" rx="4"/><text class="data-tag mono crate" x="698" y="252" text-anchor="middle">demo</text><rect class="data-tint" x="730" y="239" width="86" height="18" rx="4"/><text class="data-tag mono crate" x="773" y="252" text-anchor="middle">demo-trials</text><rect class="arch-tint" x="822" y="239" width="72" height="18" rx="4"/><text class="arch-tag mono crate" x="858" y="252" text-anchor="middle">tiny-bert</text></g>
+  <g class="appear f2"><rect class="drawer" x="664" y="272" width="260" height="50" rx="5"/><text class="sub sans small" x="672" y="287">the plan: one run per held-out subject, S1 to S6</text><rect class="pending" x="672" y="295" width="36" height="20" rx="4"/><rect class="pending" x="714" y="295" width="36" height="20" rx="4"/><rect class="pending" x="756" y="295" width="36" height="20" rx="4"/><rect class="pending" x="798" y="295" width="36" height="20" rx="4"/><rect class="pending" x="840" y="295" width="36" height="20" rx="4"/><rect class="pending" x="882" y="295" width="36" height="20" rx="4"/></g>
+  <g class="appear f3"><rect class="drawer" x="664" y="328" width="260" height="38" rx="5"/><rect class="eval-tint" x="672" y="337" width="92" height="20" rx="4"/><text class="eval-tag mono crate" x="718" y="351" text-anchor="middle">S1 report</text></g>
+  <rect class="train-fill grow s1" x="671" y="294" width="38" height="22" rx="4.5"/>
+  <text class="on-accent mono crate bold appear s1t" x="690" y="309" text-anchor="middle">S1</text>
+  <rect class="hit-ring appear h0" x="671" y="294" width="38" height="22" rx="4.5"/>
+  <text class="eval-tag sans small bold appear h1" x="776" y="351">hit: nothing trains</text>
+  </g>
+
+  <circle class="pulse hop d0" cx="590" cy="94" r="3.5"/>
+  <circle class="pulse hop d1" cx="590" cy="115" r="3.5"/>
+  <circle class="pulse hop d2" cx="590" cy="178" r="3.5"/>
+  <circle class="pulse hop d3" cx="590" cy="220" r="3.5"/>
+  <circle class="pulse hop d4" cx="590" cy="304" r="3.5"/>
+
+  </g>
+  <text class="ink sans small" x="24" y="380">Nothing is downloaded, and a run asked for twice is trained once.</text>
+</svg>

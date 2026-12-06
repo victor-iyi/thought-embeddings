@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use super::{Embeddings, NORM_EPSILON, ScoreSource, gemm_abt};
-use crate::{Gallery, VerdictError};
+use crate::{EmbeddingSide, Gallery, VerdictError};
 
 /// A vector set normalised once ([`NORM_EPSILON`]), with its digest and which rows are finite, cheap to clone.
 ///
@@ -172,8 +172,8 @@ impl Cosine {
   ) -> Result<Self, VerdictError> {
     check_widths(query_vectors.dim(), universe_vectors.dim())?;
 
-    refuse_non_finite("query", query_vectors, gallery.query_rows())?;
-    refuse_non_finite("candidate", universe_vectors, gallery.universe_rows())?;
+    refuse_non_finite(EmbeddingSide::Query, query_vectors, gallery.query_rows())?;
+    refuse_non_finite(EmbeddingSide::Candidate, universe_vectors, gallery.universe_rows())?;
 
     let queries = query_vectors.gather(gallery.query_rows().iter().map(|&row| row as usize))?;
     let universe = universe_vectors.gather(gallery.universe_rows().iter().map(|&row| row as usize))?;
@@ -233,8 +233,12 @@ impl Cosine {
   ) -> Result<Self, VerdictError> {
     check_widths(query_vectors.vectors().dim(), universe_vectors.vectors().dim())?;
 
-    refuse_flagged("query", &query_vectors.inner.finite, gallery.query_rows())?;
-    refuse_flagged("candidate", &universe_vectors.inner.finite, gallery.universe_rows())?;
+    refuse_flagged(EmbeddingSide::Query, &query_vectors.inner.finite, gallery.query_rows())?;
+    refuse_flagged(
+      EmbeddingSide::Candidate,
+      &universe_vectors.inner.finite,
+      gallery.universe_rows(),
+    )?;
 
     let queries = query_vectors
       .vectors()
@@ -264,7 +268,7 @@ impl Cosine {
   pub fn from_rows(queries: Embeddings, universe: Embeddings) -> Result<Self, VerdictError> {
     check_widths(queries.dim(), universe.dim())?;
 
-    for (side, vectors) in [("query", &queries), ("candidate", &universe)] {
+    for (side, vectors) in [(EmbeddingSide::Query, &queries), (EmbeddingSide::Candidate, &universe)] {
       let bad = vectors.non_finite_rows();
 
       if let Some(&first) = bad.first() {
@@ -295,14 +299,14 @@ fn check_widths(queries: usize, universe: usize) -> Result<(), VerdictError> {
 }
 
 /// Refuses `rows` of `vectors` when any holds NaN or infinity, naming the side, the count and the first row.
-fn refuse_non_finite(side: &'static str, vectors: &Embeddings, rows: &[u32]) -> Result<(), VerdictError> {
+fn refuse_non_finite(side: EmbeddingSide, vectors: &Embeddings, rows: &[u32]) -> Result<(), VerdictError> {
   let finite = vectors.finite_rows(rows)?;
 
   refuse_unless_all(side, &finite, rows)
 }
 
 /// Refuses `rows` when `finite` (one flag per row of a vector set) marks any of them not finite.
-fn refuse_flagged(side: &'static str, finite: &[bool], rows: &[u32]) -> Result<(), VerdictError> {
+fn refuse_flagged(side: EmbeddingSide, finite: &[bool], rows: &[u32]) -> Result<(), VerdictError> {
   if let Some(&row) = rows.iter().find(|&&row| row as usize >= finite.len()) {
     return Err(VerdictError::Shape(format!(
       "row {row} is past the {} embeddings",
@@ -316,7 +320,7 @@ fn refuse_flagged(side: &'static str, finite: &[bool], rows: &[u32]) -> Result<(
 }
 
 /// Refuses when any flag (aligned with `rows`) is false.
-fn refuse_unless_all(side: &'static str, flags: &[bool], rows: &[u32]) -> Result<(), VerdictError> {
+fn refuse_unless_all(side: EmbeddingSide, flags: &[bool], rows: &[u32]) -> Result<(), VerdictError> {
   let count = flags.iter().filter(|&&keep| !keep).count();
 
   match flags.iter().position(|&keep| !keep) {

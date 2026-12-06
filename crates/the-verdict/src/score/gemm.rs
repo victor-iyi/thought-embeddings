@@ -8,7 +8,19 @@
 ///
 /// When `depth` is 0, the lengths of `lhs` or `rhs` are not multiples of `depth`, or `out` does not hold
 /// rows x columns values.
-pub(crate) fn gemm_abt(lhs: &[f64], rhs: &[f64], depth: usize, out: &mut [f64]) {
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::gemm_abt;
+///
+/// // Rows [1, 2] and [3, 4] against rows [1, 0] and [0, 1]: the left side back.
+/// let mut out = [0.0; 4];
+/// gemm_abt(&[1.0, 2.0, 3.0, 4.0], &[1.0, 0.0, 0.0, 1.0], 2, &mut out);
+///
+/// assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
+/// ```
+pub fn gemm_abt(lhs: &[f64], rhs: &[f64], depth: usize, out: &mut [f64]) {
   assert!(depth > 0, "rows need at least one value");
   assert!(
     lhs.len().is_multiple_of(depth) && rhs.len().is_multiple_of(depth),

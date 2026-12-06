@@ -1,6 +1,8 @@
 //! Unit tests of the manifest: what is written is what is read, a manifest is checked against its key, and the output
 //! hash covers every entry.
 
+use std::fs;
+
 use super::*;
 use crate::testing::TestResult;
 
@@ -259,4 +261,23 @@ fn a_long_file_list_hashes_to_what_its_entries_hash_to_one_by_one() {
       "{count} files"
     );
   }
+}
+
+// Golden: a manifest records its determinism by name, and build logs and Python report outcomes by name.
+#[test]
+fn determinism_and_outcome_names_are_pinned() -> serde_json::Result<()> {
+  assert_eq!(serde_json::to_string(&Determinism::ALL)?, r#"["exact","recipe"]"#);
+  assert_eq!(Determinism::NAMES, ["exact", "recipe"]);
+
+  let outcomes = crate::Outcome::ALL;
+  assert_eq!(
+    serde_json::to_string(&outcomes)?,
+    r#"["hit","fetched","created","raced"]"#
+  );
+  assert_eq!(
+    outcomes.map(crate::Outcome::name),
+    ["hit", "fetched", "created", "raced"]
+  );
+
+  Ok(())
 }

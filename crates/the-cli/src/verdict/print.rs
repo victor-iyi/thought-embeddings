@@ -123,13 +123,28 @@ pub(super) fn chosen_floors(
   chosen
 }
 
-/// A line saying why a length floor tells nothing on `gallery`, for a floor `left_out` of the defaults or kept as asked.
+/// A line saying why a floor tells nothing on `gallery`, for a floor `left_out` of the defaults or kept as asked.
+///
+/// A length floor that every candidate passes ties them all, so it scores the uniform chance of a full tie; that is
+/// not the chance a reader gallery reports beside a metric, which is taken under the model's own scores. Any other
+/// vacuous floor scores a kind of candidate the gallery does not hold.
+///
+/// # Examples
+///
+/// Private to the binary; `a_vacuous_line_says_a_tie_scores_uniform_chance_and_a_missing_candidate_kind_scores_none`
+/// in this file's tests shows it.
 pub(super) fn vacuous_line(floor: &FloorSpec, gallery: GallerySpec, left_out: bool) -> String {
   let action = if left_out { "left out" } else { "kept as asked" };
+  let reason = match floor {
+    FloorSpec::Length { .. } => {
+      "every candidate is already within its tolerance, so it ties them all and scores the \
+                                 uniform chance of a full tie"
+    }
+    _ if gallery.is_text() => "its candidates are texts, not readings, so it has no candidate to score",
+    _ => "its candidates are readings, not texts, so it has no candidate to score",
+  };
 
-  format!(
-    "{floor}: {action}; on a {gallery} gallery every candidate is already within its tolerance, so it equals chance"
-  )
+  format!("{floor}: {action}; on a {gallery} gallery {reason}")
 }
 
 /// One floor's spread over folds, a line per metric.
@@ -140,4 +155,26 @@ pub(super) fn spread(spec: &FloorSpec, summary: &LosoSummary) {
 /// `found` or `made`, for JSON.
 pub(super) fn outcome_word(outcome: Outcome) -> &'static str {
   if outcome == Outcome::Hit { "found" } else { "made" }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_vacuous_line_says_a_tie_scores_uniform_chance_and_a_missing_candidate_kind_scores_none() {
+    let band = GallerySpec::CrossReaderLengthBand { tol: 1 };
+    let tied = vacuous_line(&FloorSpec::Length { tol: 2 }, band, true);
+
+    assert!(tied.starts_with("length +-2: left out;"), "{tied}");
+    assert!(tied.ends_with("uniform chance of a full tie"), "{tied}");
+
+    let position = vacuous_line(&FloorSpec::Position, GallerySpec::Text, false);
+
+    assert!(position.contains("kept as asked"), "{position}");
+    assert!(
+      position.ends_with("texts, not readings, so it has no candidate to score"),
+      "{position}"
+    );
+  }
 }

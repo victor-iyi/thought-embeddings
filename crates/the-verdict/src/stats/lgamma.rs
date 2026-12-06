@@ -1,4 +1,5 @@
-//! `lgamma`, as `CPython`'s `math.lgamma` computes it, so the binomial tail Python reports can be reproduced.
+//! `lgamma`: a port of the standard library's `math.lgamma` (`CPython`), so [`binomial_tail`](super::binomial_tail)
+//! is the same to the last bit on every platform.
 
 /// Terms in the Lanczos sum.
 const LANCZOS_N: usize = 13;
@@ -94,8 +95,8 @@ pub fn lgamma(x: f64) -> f64 {
     return -absx.ln();
   }
 
-  // `(absx + g) - 0.5` is evaluated in that order, and the product is fused into the sum, as the reference build
-  // (clang, which contracts `a * b + c` into one fused multiply-add) computes it.
+  // `(absx + g) - 0.5` is evaluated in that order, and the product is fused into the sum, as `CPython` built by clang
+  // (which contracts `a * b + c` into one fused multiply-add) computes it.
   let r = lanczos_sum(absx).ln() - LANCZOS_G;
   let mut r = (absx - 0.5).mul_add((absx + LANCZOS_G - 0.5).ln() - 1.0, r);
 

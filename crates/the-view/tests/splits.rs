@@ -58,8 +58,12 @@ fn seen(view: &View, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn std::
       let recording = view.dataset().recording(view.store(), entry)?;
       let text = recording.event_texts()?[usize::try_from(event)?][event_text::TEXT];
 
-      seen.subjects.entry(role).or_default().insert(entry.id.subject.clone());
-      seen.tasks.entry(role).or_default().insert(entry.id.task.clone());
+      seen
+        .subjects
+        .entry(role)
+        .or_default()
+        .insert(entry.id.subject.to_string());
+      seen.tasks.entry(role).or_default().insert(entry.id.task.to_string());
 
       if text != 0 {
         seen.stimuli.entry(role).or_default().insert(text);
@@ -609,6 +613,7 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
           Protocol::LosoStimulus { percent: 50 },
           Protocol::TransferTask,
           Protocol::Enrollment { percent: 50 },
+          Protocol::HoldOutGroups { groups: 2 },
         ];
 
         let all: Vec<Splits> = protocols
@@ -639,4 +644,356 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
 
     Ok(())
   })
+}
+
+/// The subjects of every group of `splits`, each as its fold names them, checked to be a partition of `everyone`.
+fn partition(splits: &Splits, everyone: &BTreeSet<String>) -> Vec<BTreeSet<String>> {
+  let groups: Vec<BTreeSet<String>> = splits
+    .folds()
+    .iter()
+    .map(|fold| fold.held_out_subjects().iter().cloned().collect())
+    .chain(
+      splits
+        .skipped()
+        .iter()
+        .map(|skipped| skipped.held_out.split('+').map(str::to_owned).collect()),
+    )
+    .collect();
+
+  let mut union = BTreeSet::new();
+
+  for group in &groups {
+    assert!(group.is_disjoint(&union), "groups overlap: {groups:?}");
+    union.extend(group.iter().cloned());
+  }
+
+  assert_eq!(&union, everyone, "every subject is in a group");
+
+  groups
+}
+
+#[test]
+fn held_out_groups_partition_the_subjects_and_no_group_trains_or_validates_its_own_model() -> TestResult {
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
+  let everyone: BTreeSet<String> = (1..=6).map(|s| format!("S{s}")).collect();
+
+  for (groups, size) in [(2_u8, 3), (3, 2)] {
+    let split = Split::new(Protocol::HoldOutGroups { groups }, EventKind::Sentence).seed(5);
+    let splits = view.splits(&split)?;
+
+    assert_eq!((splits.folds().len(), splits.skipped().len()), (usize::from(groups), 0));
+    partition(&splits, &everyone);
+
+    for (f, fold) in splits.folds().iter().enumerate() {
+      let group: BTreeSet<String> = fold.group.iter().cloned().collect();
+      let seen = seen(&view, &splits, f)?;
+
+      assert_eq!(group.len(), size, "sizes differ by at most one");
+      assert_eq!(
+        fold.held_out,
+        fold.group.join(the_view::GROUP_JOIN),
+        "a group is named by its subjects"
+      );
+      assert_eq!(subjects(&seen, Role::Test), group, "one model scores the whole group");
+      assert!(
+        subjects(&seen, Role::Train).is_disjoint(&group),
+        "fold {f} trains on its group"
+      );
+      assert!(
+        subjects(&seen, Role::Validation).is_disjoint(&group),
+        "fold {f} selects on its group"
+      );
+      assert_eq!(fold.validation.len(), 2);
+      assert_eq!(
+        subjects(&seen, Role::Validation),
+        fold.validation.iter().cloned().collect()
+      );
+
+      let outside: BTreeSet<String> = everyone
+        .difference(&group)
+        .filter(|s| !fold.validation.contains(s))
+        .cloned()
+        .collect();
+
+      assert_eq!(subjects(&seen, Role::Train), outside, "everyone else trains");
+      assert_eq!(fold.train.iter().cloned().collect::<BTreeSet<_>>(), outside);
+
+      // Every sentence of the group's subjects with EEG is tested: 8 each, S1 one more.
+      let tested = 8 * size + usize::from(group.contains("S1"));
+      assert_eq!(splits.members(f).role(Role::Test).len(), tested);
+    }
+
+    // The split's seed alone decides the groups and validators.
+    let again = view.splits(&split)?;
+    assert_eq!((again.outcome(), again.folds()), (Outcome::Hit, splits.folds()));
+  }
+
+  let groups_of = |seed: u64| -> Result<Vec<Vec<String>>, ViewError> {
+    let split = Split::new(Protocol::HoldOutGroups { groups: 2 }, EventKind::Sentence).seed(seed);
+
+    Ok(
+      view
+        .splits(&split)?
+        .folds()
+        .iter()
+        .map(|fold| fold.group.clone())
+        .collect(),
+    )
+  };
+
+  let first = groups_of(0)?;
+  let others: Vec<_> = (1..6).map(groups_of).collect::<Result<_, _>>()?;
+  assert!(
+    others.iter().any(|groups| *groups != first),
+    "another seed deals other groups"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn held_out_groups_split_class_label_trials_and_skip_a_group_with_too_few_subjects_outside() -> TestResult {
+  // The KaraOne-shaped cohort: five subjects of cued trials with class labels, no gaze, 1 kHz.
+  let (_root, store) = scratch(&[("cohort", testing::trial_cohort)])?;
+  let view = View::open(&store, "cohort")?;
+  let everyone: BTreeSet<String> = (1..=5).map(|s| format!("P0{s}")).collect();
+
+  // Groups of 3 and 2: the group of 3 leaves 2 subjects outside, too few to validate and train.
+  let two = view.splits(&Split::new(Protocol::HoldOutGroups { groups: 2 }, EventKind::Trial))?;
+
+  assert_eq!((two.folds().len(), two.skipped().len()), (1, 1));
+  assert!(
+    two.skipped()[0].reason.contains("at least three are needed"),
+    "{:?}",
+    two.skipped()
+  );
+  assert_eq!(two.folds()[0].group.len(), 2);
+  partition(&two, &everyone);
+
+  // Groups of 2, 2 and 1: every fold leaves at least three outside.
+  let three = view.splits(&Split::new(Protocol::HoldOutGroups { groups: 3 }, EventKind::Trial))?;
+
+  assert_eq!((three.folds().len(), three.skipped().len()), (3, 0));
+  partition(&three, &everyone);
+
+  for (f, fold) in three.folds().iter().enumerate() {
+    let seen = seen(&view, &three, f)?;
+    let group: BTreeSet<String> = fold.group.iter().cloned().collect();
+
+    assert_eq!(subjects(&seen, Role::Test), group);
+    assert_eq!(
+      seen.units.get(&Role::Test).copied(),
+      Some(11 * group.len()),
+      "11 trials with samples each"
+    );
+    assert_eq!(stimuli(&seen, Role::Test).len(), 4, "every label is tested");
+    assert!(
+      subjects(&seen, Role::Train)
+        .union(&subjects(&seen, Role::Validation))
+        .all(|s| !group.contains(s))
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn held_out_groups_fewer_than_two_or_more_than_the_subjects_are_refused() -> TestResult {
+  let (_root, store) = store()?;
+  let before = store.keys()?.len();
+  let readers = View::open(&store, "readers")?;
+
+  for groups in [0, 1] {
+    let refused = readers.splits(&Split::new(Protocol::HoldOutGroups { groups }, EventKind::Sentence));
+    assert!(matches!(refused, Err(ViewError::Request(_))), "{groups} groups");
+  }
+
+  assert_eq!(store.keys()?.len(), before, "refused before any work");
+
+  let many = readers.splits(&Split::new(Protocol::HoldOutGroups { groups: 7 }, EventKind::Sentence));
+  assert!(
+    many.is_err() && format!("{many:?}").contains("held-out groups"),
+    "seven groups of six subjects: {many:?}"
+  );
+
+  Ok(())
+}
+
+/// The first split of held-out stimuli at `percent` among seeds `0..16` whose one fold was built, with its seed: a
+/// small fixture's few stimuli leave a role empty under some seeds.
+fn stimuli_split(view: &View, unit: EventKind, percent: u8) -> Result<(u64, Splits), Box<dyn std::error::Error>> {
+  for seed in 0..16 {
+    let splits = view.splits(&Split::new(Protocol::HoldOutStimuli { percent }, unit).seed(seed))?;
+
+    if !splits.folds().is_empty() {
+      return Ok((seed, splits));
+    }
+
+    assert_eq!(splits.skipped().len(), 1, "seed {seed}: one fold, built or skipped");
+  }
+
+  Err("no seed of 16 gave every role a stimulus".into())
+}
+
+/// Each content id's role in fold 0 of `splits`, asserting that no content id has two.
+fn stimulus_roles(view: &View, splits: &Splits) -> Result<BTreeMap<u64, Role>, Box<dyn std::error::Error>> {
+  let seen = seen(view, splits, 0)?;
+  let mut roles = BTreeMap::new();
+
+  for (&role, ids) in &seen.stimuli {
+    for &id in ids {
+      let before = roles.insert(id, role);
+
+      assert!(before.is_none(), "content id {id} is in {before:?} and {role:?}");
+    }
+  }
+
+  Ok(roles)
+}
+
+#[test]
+fn hold_out_stimuli_gives_each_sentence_one_role_for_every_subject_and_never_trains_near_a_test_sentence() -> TestResult
+{
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
+  let (seed, splits) = stimuli_split(&view, EventKind::Sentence, 30)?;
+
+  assert_eq!(splits.folds().len(), 1, "one fold");
+
+  let fold = &splits.folds()[0];
+  let roles = seen(&view, &splits, 0)?;
+  let everyone: BTreeSet<String> = (1..=6).map(|n| format!("S{n}")).collect();
+
+  assert!(
+    fold.every_subject && fold.held_out == the_view::STIMULI_FOLD,
+    "{fold:?}"
+  );
+  assert!(fold.validation.is_empty() && fold.held_out_subjects().is_empty());
+
+  // Every subject reads stimuli of every role, so every subject is in every role.
+  for role in [Role::Train, Role::Validation, Role::Test] {
+    assert_eq!(subjects(&roles, role), everyone, "seed {seed}, {role:?}");
+  }
+
+  let roles = stimulus_roles(&view, &splits)?;
+
+  // Stimuli 0 and 1 are near-duplicates: one tested leaves the other out of train and validation, one validating
+  // leaves the other out of train.
+  match (roles.get(&id(0)), roles.get(&id(1))) {
+    (Some(Role::Test), other) | (other, Some(Role::Test)) => assert!(other.is_none_or(|&r| r == Role::Test)),
+    (Some(Role::Validation), other) | (other, Some(Role::Validation)) => {
+      assert!(other.is_none_or(|&r| r == Role::Validation));
+    }
+    _ => {}
+  }
+
+  assert_eq!(
+    splits.members(0).gallery(),
+    &[] as &[u32],
+    "a tested stimulus is every reader's test"
+  );
+
+  // The role is the seed's and the content id's alone: another dataset showing a sentence gives it the same role.
+  let reading = View::open(store, "reading")?;
+
+  for percent_seed in [seed] {
+    let other =
+      reading.splits(&Split::new(Protocol::HoldOutStimuli { percent: 30 }, EventKind::Sentence).seed(percent_seed))?;
+
+    if other.folds().is_empty() {
+      continue;
+    }
+
+    for (content, role) in stimulus_roles(&reading, &other)? {
+      if let Some(&here) = roles.get(&content) {
+        assert_eq!(here, role, "content id {content}");
+      }
+    }
+  }
+
+  // Read back from the store, the split is the one built.
+  let again = view.splits(&Split::new(Protocol::HoldOutStimuli { percent: 30 }, EventKind::Sentence).seed(seed))?;
+
+  assert_eq!((again.outcome(), again.folds()), (Outcome::Hit, splits.folds()));
+  assert_eq!(*again.members(0), *splits.members(0));
+
+  Ok(())
+}
+
+#[test]
+fn hold_out_stimuli_splits_class_label_trials_by_label_and_refuses_a_share_above_49() -> TestResult {
+  let (_root, store) = scratch(&[("trial_cohort", testing::trial_cohort), ("readers", testing::readers)])?;
+  let view = View::open(&store, "trial_cohort")?;
+  let (_, splits) = stimuli_split(&view, EventKind::Trial, 30)?;
+  let roles = stimulus_roles(&view, &splits)?;
+
+  for role in [Role::Train, Role::Validation, Role::Test] {
+    assert!(roles.values().any(|&r| r == role), "a label in {role:?}: {roles:?}");
+  }
+
+  let readers = View::open(&store, "readers")?;
+  let before = store.keys()?.len();
+
+  for percent in [0, 50] {
+    let refused = readers.splits(&Split::new(Protocol::HoldOutStimuli { percent }, EventKind::Sentence));
+    assert!(matches!(refused, Err(ViewError::Request(_))), "{percent}%");
+  }
+
+  assert_eq!(store.keys()?.len(), before, "refused before any work");
+
+  Ok(())
+}
+
+#[test]
+fn under_hold_out_stimuli_no_word_epoch_of_a_held_out_sentence_trains_or_validates() -> TestResult {
+  let (_root, store) = scratch(&[("cohort", common::small_cohort)])?;
+  let view = View::open(&store, "cohort")?;
+  let (_, splits) = stimuli_split(&view, EventKind::Sentence, 30)?;
+
+  // One epoch per fixated word, from its first fixation's onset; each takes its sentence's role.
+  let words = the_view::Epoch::new(EventKind::Fixation, testing::CohortSize::STREAM)
+    .policy(the_view::Policy::First)
+    .onset(0, 40_000_000);
+  let epochs = view.epochs(&words)?;
+  let masks = view.masks(&epochs, EventKind::Sentence)?;
+  let frame = view
+    .frame(&epochs, &the_view::Signal::default())?
+    .fold(&masks, &splits, 0)?;
+
+  let sentences = |role: Role| -> BTreeSet<u64> {
+    frame
+      .role(role)
+      .iter()
+      .filter_map(|&row| frame.unit_text(row))
+      .collect()
+  };
+  let (train, validation, test) = (
+    sentences(Role::Train),
+    sentences(Role::Validation),
+    sentences(Role::Test),
+  );
+
+  assert!(!train.is_empty() && !validation.is_empty() && !test.is_empty());
+  assert!(test.is_disjoint(&train) && test.is_disjoint(&validation) && validation.is_disjoint(&train));
+
+  // Every word epoch of a test sentence is a test epoch: its word, its index and its sentence are known.
+  for &row in frame.role(Role::Test) {
+    assert!(
+      frame.text(row).is_some() && frame.word_index(row).is_some(),
+      "epoch {row}"
+    );
+    assert!(test.contains(&frame.unit_text(row).ok_or("a sentence")?));
+  }
+
+  for &row in frame.role(Role::Train).iter().chain(frame.role(Role::Validation)) {
+    assert!(
+      !test.contains(&frame.unit_text(row).ok_or("a sentence")?),
+      "epoch {row} trains on a test sentence"
+    );
+  }
+
+  Ok(())
 }

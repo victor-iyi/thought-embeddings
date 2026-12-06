@@ -40,7 +40,7 @@ fn every_count_of_a_cohort_follows_from_its_size() -> TestResult {
     for (ordinal, entry) in index.recordings.iter().enumerate() {
       let stream = &entry.streams[0];
 
-      assert_eq!(entry.id.subject, format!("P{:06}", ordinal / 2 + 1));
+      assert_eq!(entry.id.subject, *format!("P{:06}", ordinal / 2 + 1));
       assert_eq!(entry.id.task, CohortSize::TASKS[ordinal % 2]);
       assert_eq!(stream.channels, size.channels as u64);
       assert_eq!(stream.rows, (size.sentences * size.sentence_rows()) as u64);
@@ -172,7 +172,7 @@ fn every_sample_of_a_cohort_is_where_its_size_says() -> TestResult {
     .index()
     .recordings
     .iter()
-    .map(|entry| (entry.id.subject.clone(), entry.id.task.clone()))
+    .map(|entry| (entry.id.subject.to_string(), entry.id.task.to_string()))
     .collect();
 
   let written: Vec<(String, String)> = (1..=12)

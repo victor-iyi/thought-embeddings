@@ -1,5 +1,5 @@
-//! The seeded choices a protocol makes: a splitmix64 stream, its shuffle, and a seeded share of a
-//! subject's stimuli.
+//! The seeded choices a protocol makes: a splitmix64 stream, its shuffle, a seeded share of a subject's stimuli, and
+//! the bucket a content id hashes into.
 
 /// A seeded stream of 64-bit values (splitmix64): tiny, deterministic across platforms, and enough for shuffles.
 #[derive(Debug, Clone)]
@@ -61,4 +61,15 @@ pub(super) fn share(stimuli: &[u32], percent: u8, seed: u64, salt: &str) -> Vec<
   chosen.sort_unstable();
 
   chosen
+}
+
+/// Buckets a content id hashes into: a share is a whole number of hundredths of a percent.
+pub(super) const BUCKETS: u64 = 10_000;
+
+/// The bucket (`0..BUCKETS`) the content id `id` hashes into under `seed`: the same for every subject and dataset
+/// that holds the id, and independent of which other stimuli exist.
+pub(super) fn bucket(seed: u64, id: u64) -> u64 {
+  let Seeded(salted) = Seeded::new(seed, "hold_out_stimuli");
+
+  Seeded(salted ^ id).next() % BUCKETS
 }

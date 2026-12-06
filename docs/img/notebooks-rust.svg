@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="notebooks-rust-title notebooks-rust-desc">
+  <title id="notebooks-rust-title">A Rust notebook: one kernel, built once per machine, compiles each Rust cell into a small library and runs it</title>
+  <desc id="notebooks-rust-desc">A schematic in three numbered steps, animated in a loop of twelve seconds. On the left, a Rust notebook with three cells (use the_notebook as nb, the::train::plan, the::train::run), each with its value under it. In the middle, the Rust kernel the-rust on evcxr. Step 1, on the right: a terminal runs notebooks/kernel/setup.sh with its steps tools, template, check and kernelspec, once per machine, and an arrow points at the template it builds, holding the crates the-notebook, the, polars and plotly. Step 2: each cell is compiled into a small library of its own beside the template. Step 3: the device chip runs each cell. What moves: the terminal lights and a dot goes to the template, which lights; then each cell in turn lights and sends a dot to the kernel, the gear turns one tooth as the cell is compiled, its library appears, the device lights while it runs, the dot comes back and the cell's value and done mark appear. After a rest the libraries and values fade together. In a still frame all three cells have run.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .code { font-size: 11px; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .bar { fill: #eff2f5; stroke: #d1d9e0; }
+    .ghost { fill: #d1d9e0; }
+    .dot { fill: #d1d9e0; }
+    .ring { fill: none; stroke: #8c959f; stroke-width: 1.2; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .pin { stroke: #8c959f; stroke-width: 2; }
+    .screen { fill: #1f2328; stroke: #1f2328; }
+    .term { fill: #f0f6fc; }
+    .term-sub { fill: #9198a1; }
+
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .arch-chip { fill: #ffffff; stroke: #c297ff; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .train-fill { fill: #bf8700; }
+
+
+    .step { fill: #1f2328; }
+    .step-num { fill: #ffffff; font-size: 11px; font-weight: 700; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.train { stroke: #bf8700; }
+    .glow.arch { stroke: #8250df; }
+    .token { opacity: 0; }
+
+    @media (prefers-color-scheme: dark) {
+      .step { fill: #f0f6fc; }
+      .step-num { fill: #0d1117; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .bar { fill: #212830; stroke: #3d444d; }
+      .ghost { fill: #3d444d; }
+      .dot { fill: #3d444d; }
+      .ring { stroke: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .pin { stroke: #656c76; }
+      .screen { fill: #010409; stroke: #656c76; }
+      .term { fill: #f0f6fc; }
+      .term-sub { fill: #9198a1; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .arch-chip { fill: #0d1117; stroke: #8957e5; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .train-fill { fill: #d29922; }
+      .glow.train { stroke: #d29922; }
+      .glow.arch { stroke: #ab7df8; }
+    }
+
+    /* One loop of 12 s. Step 1, set-up, runs 0-10%; cell k runs from 10 + 25k % for 25% (3 s); 85% to 95% holds
+       every library and value; then that group fades. */
+    .glow, .token, .runs { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .glow.cellglow { animation-name: cellglow; }
+    .token { animation-name: hop; }
+    .glow.runs { animation-name: runs; }
+    .s0 { animation-delay: -10.8s; }
+    .s1 { animation-delay: -7.8s; }
+    .s2 { animation-delay: -4.8s; }
+    @keyframes cellglow { 0% { opacity: 0; } 1% { opacity: 1; } 23% { opacity: 1; } 24.5% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes hop {
+      0% { opacity: 0; transform: translateX(0); }
+      0.5% { opacity: 1; transform: translateX(0); }
+      4.5%, 18% { opacity: 1; transform: translateX(72px); }
+      22% { opacity: 1; transform: translateX(0); }
+      23%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes runs { 0%, 8% { opacity: 0; } 9%, 16% { opacity: 1; } 17.5%, 100% { opacity: 0; } }
+
+    /* Step 1: setup.sh runs, and the template it builds lights. */
+    .glow.setup { animation-name: setup; }
+    .glow.built { animation-name: built; }
+    .build-pulse { opacity: 0; animation: build-pulse 12s ease-in-out infinite; }
+    @keyframes setup { 0% { opacity: 0; } 1% { opacity: 1; } 7% { opacity: 1; } 9% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes built { 0%, 6% { opacity: 0; } 7.5%, 11% { opacity: 1; } 13%, 100% { opacity: 0; } }
+    @keyframes build-pulse {
+      0%, 4% { opacity: 0; transform: translateX(0); }
+      4.5% { opacity: 1; transform: translateX(0); }
+      7% { opacity: 1; transform: translateX(-32px); }
+      7.5% { opacity: 0; transform: translateX(-32px); }
+      8%, 100% { opacity: 0; transform: translateX(0); }
+    }
+
+    /* evcxr compiles each cell while the gear turns one tooth. */
+    .gear { transform-box: fill-box; transform-origin: center; animation: gear 12s ease-in-out infinite; }
+    /* seamless: gear turns three teeth of eight, 135 degrees, so the jump back to 0 is invisible. */
+    @keyframes gear {
+      0%, 11% { transform: rotate(0deg); } 16%, 36% { transform: rotate(45deg); }
+      41%, 61% { transform: rotate(90deg); } 66%, 100% { transform: rotate(135deg); }
+    }
+
+    /* A cell's library lands when it is compiled, its value when it ends; the group fades out at the loop's end. */
+    .in { animation: 12s linear infinite; }
+    .l0 { animation-name: l0; } .l1 { animation-name: l1; } .l2 { animation-name: l2; }
+    .o0 { animation-name: o0; } .o1 { animation-name: o1; } .o2 { animation-name: o2; }
+    @keyframes l0 { 0%, 15.5% { opacity: 0; } 16.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes l1 { 0%, 40.5% { opacity: 0; } 41.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes l2 { 0%, 65.5% { opacity: 0; } 66.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o0 { 0%, 32% { opacity: 0; } 33%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o1 { 0%, 57% { opacity: 0; } 58%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o2 { 0%, 82% { opacity: 0; } 83%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .made { animation: made 12s ease-in-out infinite; }
+    @keyframes made { 0%, 95% { opacity: 1; } 98%, 99.5% { opacity: 0; } 100% { opacity: 1; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="notebooks-rust-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+  <text class="cap sans" x="30" y="32">A RUST NOTEBOOK: ONE KERNEL, RUST CELLS ONLY</text>
+
+  <!-- the notebook -->
+  <rect class="card" x="30" y="48" width="372" height="306" rx="10"/>
+  <line class="faint-line" x1="30" y1="76" x2="402" y2="76"/>
+  <circle class="dot" cx="46" cy="62" r="4"/>
+  <circle class="dot" cx="58" cy="62" r="4"/>
+  <circle class="dot" cx="70" cy="62" r="4"/>
+  <text class="ink mono code" x="86" y="66">01_first_run.ipynb</text>
+
+  <rect class="sheet" x="68" y="98" width="324" height="26" rx="5"/>
+  <rect class="glow train cellglow s0" x="68" y="98" width="324" height="26" rx="5"/>
+  <text class="ink mono code" x="80" y="115">use the_notebook as nb;</text>
+  <circle class="ring" cx="50" cy="111" r="6"/>
+
+  <rect class="sheet" x="68" y="198" width="324" height="26" rx="5"/>
+  <rect class="glow train cellglow s1" x="68" y="198" width="324" height="26" rx="5"/>
+  <text class="ink mono code" x="80" y="215">let plan = nb::must(the::train::plan(…));</text>
+  <circle class="ring" cx="50" cy="211" r="6"/>
+
+  <rect class="sheet" x="68" y="298" width="324" height="26" rx="5"/>
+  <rect class="glow train cellglow s2" x="68" y="298" width="324" height="26" rx="5"/>
+  <text class="ink mono code" x="80" y="315">let outcome = nb::must(the::train::run(…));</text>
+  <circle class="ring" cx="50" cy="311" r="6"/>
+
+  <!-- each cell's line to the kernel -->
+  <line class="wire" x1="392" y1="111" x2="470" y2="111"/>
+  <line class="wire" x1="392" y1="211" x2="470" y2="211"/>
+  <line class="wire" x1="392" y1="311" x2="470" y2="311"/>
+
+  <!-- the Rust kernel -->
+  <rect class="card" x="470" y="48" width="250" height="306" rx="12"/>
+  <text class="ink sans name" x="486" y="72">Rust kernel</text>
+  <text class="sub mono code" x="486" y="89">the-rust, on evcxr</text>
+  <g transform="translate(694 80)">
+    <path class="train-tint gear" d="M11.2 -2.5 L14.9 -1.9 L14.9 1.9 L11.2 2.5 L9.7 6.2 L11.9 9.1 L9.1 11.9 L6.2 9.7 L2.5 11.2 L1.9 14.9 L-1.9 14.9 L-2.5 11.2 L-6.2 9.7 L-9.1 11.9 L-11.9 9.1 L-9.7 6.2 L-11.2 2.5 L-14.9 1.9 L-14.9 -1.9 L-11.2 -2.5 L-9.7 -6.2 L-11.9 -9.1 L-9.1 -11.9 L-6.2 -9.7 L-2.5 -11.2 L-1.9 -14.9 L1.9 -14.9 L2.5 -11.2 L6.2 -9.7 L9.1 -11.9 L11.9 -9.1 L9.7 -6.2 Z"/>
+    <circle class="sheet" cx="0" cy="0" r="4"/>
+  </g>
+
+  <rect class="arch-tint" x="486" y="110" width="218" height="80" rx="8"/>
+  <rect class="glow arch built" x="486" y="110" width="218" height="80" rx="8"/>
+  <text class="arch-tag sans small" x="498" y="128">template, built once</text>
+  <g class="mono tag">
+    <rect class="arch-chip" x="498" y="138" width="92" height="18" rx="4"/>
+    <text class="ink" x="544" y="151" text-anchor="middle">the-notebook</text>
+    <rect class="arch-chip" x="596" y="138" width="36" height="18" rx="4"/>
+    <text class="ink" x="614" y="151" text-anchor="middle">the</text>
+    <rect class="arch-chip" x="498" y="162" width="50" height="18" rx="4"/>
+    <text class="ink" x="523" y="175" text-anchor="middle">polars</text>
+    <rect class="arch-chip" x="554" y="162" width="50" height="18" rx="4"/>
+    <text class="ink" x="579" y="175" text-anchor="middle">plotly</text>
+  </g>
+
+  <!-- one small library per cell -->
+  <rect class="bar" x="486" y="204" width="68" height="20" rx="4"/>
+  <rect class="bar" x="561" y="204" width="68" height="20" rx="4"/>
+  <rect class="bar" x="636" y="204" width="68" height="20" rx="4"/>
+  <text class="sub sans small" x="506" y="242">one small library per cell</text>
+  <circle class="step" cx="492" cy="238" r="9"/>
+  <text class="step-num sans" x="492" y="242" text-anchor="middle">2</text>
+
+  <!-- the device the work runs on -->
+  <g>
+    <line class="pin" x1="500" y1="264" x2="500" y2="270"/><line class="pin" x1="512" y1="264" x2="512" y2="270"/>
+    <line class="pin" x1="524" y1="264" x2="524" y2="270"/><line class="pin" x1="536" y1="264" x2="536" y2="270"/>
+    <line class="pin" x1="500" y1="320" x2="500" y2="326"/><line class="pin" x1="512" y1="320" x2="512" y2="326"/>
+    <line class="pin" x1="524" y1="320" x2="524" y2="326"/><line class="pin" x1="536" y1="320" x2="536" y2="326"/>
+    <line class="pin" x1="488" y1="277" x2="494" y2="277"/><line class="pin" x1="488" y1="289" x2="494" y2="289"/>
+    <line class="pin" x1="488" y1="301" x2="494" y2="301"/><line class="pin" x1="488" y1="313" x2="494" y2="313"/>
+    <line class="pin" x1="542" y1="277" x2="548" y2="277"/><line class="pin" x1="542" y1="289" x2="548" y2="289"/>
+    <line class="pin" x1="542" y1="301" x2="548" y2="301"/><line class="pin" x1="542" y1="313" x2="548" y2="313"/>
+    <rect class="train-tint" x="494" y="270" width="48" height="50" rx="5"/>
+    <text class="train-tag mono tag" x="518" y="299" text-anchor="middle">device</text>
+    <rect class="glow train runs s0" x="490" y="266" width="56" height="58" rx="7"/>
+    <rect class="glow train runs s1" x="490" y="266" width="56" height="58" rx="7"/>
+    <rect class="glow train runs s2" x="490" y="266" width="56" height="58" rx="7"/>
+  </g>
+
+  <!-- what each cell makes: its library, its done mark and its value -->
+  <g class="made">
+    <g class="in l0"><rect class="train-tint" x="486" y="204" width="68" height="20" rx="4"/></g>
+    <g class="in l1"><rect class="train-tint" x="561" y="204" width="68" height="20" rx="4"/></g>
+    <g class="in l2"><rect class="train-tint" x="636" y="204" width="68" height="20" rx="4"/></g>
+    <g class="in o0">
+      <circle class="train-fill" cx="50" cy="111" r="4"/>
+      <rect class="bar" x="80" y="134" width="20" height="14" rx="2"/>
+      <rect class="ghost" x="108" y="136" width="130" height="6" rx="3"/>
+    </g>
+    <g class="in o1">
+      <circle class="train-fill" cx="50" cy="211" r="4"/>
+      <rect class="bar" x="80" y="234" width="120" height="36" rx="2"/>
+      <line class="faint-line" x1="80" y1="246" x2="200" y2="246"/>
+      <line class="faint-line" x1="80" y1="258" x2="200" y2="258"/>
+      <line class="faint-line" x1="120" y1="234" x2="120" y2="270"/>
+      <line class="faint-line" x1="160" y1="234" x2="160" y2="270"/>
+    </g>
+    <g class="in o2">
+      <circle class="train-fill" cx="50" cy="311" r="4"/>
+      <rect class="ghost" x="80" y="334" width="190" height="6" rx="3"/>
+    </g>
+  </g>
+
+  <text class="sub sans small" x="576" y="299">runs each cell</text>
+  <circle class="step" cx="562" cy="295" r="9"/>
+  <text class="step-num sans" x="562" y="299" text-anchor="middle">3</text>
+
+  <!-- set-up, once per machine -->
+  <rect class="screen" x="746" y="104" width="190" height="88" rx="8"/>
+  <rect class="glow arch setup" x="742" y="100" width="198" height="96" rx="10"/>
+  <text class="term mono code" x="758" y="128">$ setup.sh</text>
+  <text class="term-sub mono tag" x="758" y="152">tools  template</text>
+  <text class="term-sub mono tag" x="758" y="170">check  kernelspec  ✓</text>
+  <line class="wire" x1="744" y1="150" x2="708" y2="150" marker-end="url(#notebooks-rust-arrow)"/>
+  <text class="ink sans name" x="851" y="216" text-anchor="middle">once per machine</text>
+  <circle class="step" cx="778" cy="212" r="9"/>
+  <text class="step-num sans" x="778" y="216" text-anchor="middle">1</text>
+
+  <!-- the dots that carry the build to the template, and each cell to the kernel and its value back -->
+  <circle class="build-pulse arch-tag" cx="740" cy="150" r="4"/>
+  <circle class="train-fill token s0" cx="396" cy="111" r="4"/>
+  <circle class="train-fill token s1" cx="396" cy="211" r="4"/>
+  <circle class="train-fill token s2" cx="396" cy="311" r="4"/>
+
+  <text class="sub sans small" x="30" y="384">Only Rust runs here, on your own machine: no setup cell, no Python, no Colab.</text>
+</svg>

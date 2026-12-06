@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="training-objective-title training-objective-desc">
+  <title id="training-objective-title">What training optimises: a reading is pulled to its own text and pushed from texts of about the same length</title>
+  <desc id="training-objective-desc">An animated loop of ten seconds. Three readings, S1 and S2 of "the cat sat" and S3 of "a dog ran", pass through the trained encoder and become amber brain vectors; the texts pass through a frozen text model and become grey text vectors. All are arrows from the centre of one unit circle. The amber arrows swing round the circle: S1 and S2 are pulled along green arcs to "the cat sat", the text they read; S3 starts beside "the cat sat" and is pushed along a red arc to "a dog ran". "We walked home in the rain", six words, is outside the length band, drawn dashed, and never compared. The arcs and their labels appear while the arrows move; the still frame shows the trained pose.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 12px; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .ring { fill: none; stroke: #d1d9e0; stroke-width: 1.5; }
+    .axis { fill: none; stroke: #d1d9e0; stroke-width: 1; stroke-dasharray: 2 4; }
+    .hub { fill: #59636e; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.3; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .brain { fill: none; stroke: #bf8700; stroke-width: 2.6; stroke-linecap: round; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .text-vec { fill: none; stroke: #59636e; stroke-width: 2.2; stroke-linecap: round; }
+    .text-fill { fill: #59636e; }
+    .skip-vec { fill: none; stroke: #afb8c1; stroke-width: 2; stroke-dasharray: 4 4; stroke-linecap: round; }
+    .frozen { fill: #eff2f5; stroke: #8c959f; }
+    .pull { fill: none; stroke: #1a7f37; stroke-width: 1.8; }
+    .pull-fill { fill: #1a7f37; }
+    .pull-tag { fill: #1a7f37; }
+    .push { fill: none; stroke: #cf222e; stroke-width: 1.8; stroke-dasharray: 5 3; }
+    .push-fill { fill: #cf222e; }
+    .push-tag { fill: #cf222e; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .ring { stroke: #3d444d; }
+      .axis { stroke: #3d444d; }
+      .hub { fill: #9198a1; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .brain { stroke: #d29922; }
+      .train-fill { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .text-vec { stroke: #9198a1; }
+      .text-fill { fill: #9198a1; }
+      .skip-vec { stroke: #656c76; }
+      .frozen { fill: #212830; stroke: #656c76; }
+      .pull { stroke: #3fb950; }
+      .pull-fill { fill: #3fb950; }
+      .pull-tag { fill: #3fb950; }
+      .push { stroke: #f85149; }
+      .push-fill { fill: #f85149; }
+      .push-tag { fill: #f85149; }
+    }
+
+    /* One loop of 10 s: the brain vectors appear where training starts (0 s to 0.5 s), swing to their texts
+       (0.8 s to 5.5 s), hold the trained pose (to 9.2 s), fade, and slide back while hidden. */
+    .swing { transform-origin: 520px 212px; animation-duration: 10s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .v1 { animation-name: v1; }
+    .v2 { animation-name: v2; }
+    .v3 { animation-name: v3; }
+    @keyframes v1 {
+      0% { opacity: 0; transform: rotate(-48deg); } 5%, 8% { opacity: 1; transform: rotate(-48deg); }
+      55%, 92% { opacity: 1; transform: rotate(0deg); } 96% { opacity: 0; transform: rotate(0deg); }
+      100% { opacity: 0; transform: rotate(-48deg); }
+    }
+    @keyframes v2 {
+      0% { opacity: 0; transform: rotate(48deg); } 5%, 8% { opacity: 1; transform: rotate(48deg); }
+      55%, 92% { opacity: 1; transform: rotate(0deg); } 96% { opacity: 0; transform: rotate(0deg); }
+      100% { opacity: 0; transform: rotate(48deg); }
+    }
+    @keyframes v3 {
+      0% { opacity: 0; transform: rotate(66deg); } 5%, 8% { opacity: 1; transform: rotate(66deg); }
+      55%, 92% { opacity: 1; transform: rotate(0deg); } 96% { opacity: 0; transform: rotate(0deg); }
+      100% { opacity: 0; transform: rotate(66deg); }
+    }
+
+    .event { animation: event 10s ease-in-out infinite; }
+    @keyframes event { 0%, 8% { opacity: 0; } 14%, 92% { opacity: 1; } 96%, 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="training-objective-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="training-objective-blue" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path class="train-fill" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="training-objective-amber" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path class="text-fill" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="training-objective-grey" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="training-objective-green" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="pull-fill" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="training-objective-red" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="push-fill" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+
+  <!-- left: three readings through the trained encoder, and the texts through a frozen text model -->
+  <text class="cap sans" x="30" y="40">READINGS</text>
+  <rect class="card" x="30" y="52" width="196" height="30" rx="8"/>
+  <text class="ink mono body" x="44" y="71"><tspan class="sans name">S1</tspan>  the cat sat</text>
+  <rect class="card" x="30" y="90" width="196" height="30" rx="8"/>
+  <text class="ink mono body" x="44" y="109"><tspan class="sans name">S2</tspan>  the cat sat</text>
+  <rect class="card" x="30" y="128" width="196" height="30" rx="8"/>
+  <text class="ink mono body" x="44" y="147"><tspan class="sans name">S3</tspan>  a dog ran</text>
+  <path class="data-line" d="M186 67 l4 -4 l4 8 l4 -8 l4 8 l4 -8 l4 4 M186 105 l4 4 l4 -8 l4 8 l4 -8 l4 8 l4 -4 M186 143 l4 -3 l4 6 l4 -8 l4 8 l4 -6 l4 3"/>
+  <line class="wire" x1="226" y1="105" x2="246" y2="105" marker-end="url(#training-objective-arrow)"/>
+  <path class="train-tint" d="M250 70 L310 84 L310 126 L250 140 Z"/>
+  <text class="ink sans small" x="280" y="109" text-anchor="middle">trained</text>
+  <path class="wire" d="M312 105 C350 105 360 140 392 160" marker-end="url(#training-objective-arrow)"/>
+
+  <text class="cap sans" x="30" y="236">TEXTS</text>
+  <path class="frozen" d="M250 232 L310 246 L310 288 L250 302 Z"/>
+  <text class="ink sans small" x="280" y="271" text-anchor="middle">frozen</text>
+  <line class="wire" x1="30" y1="267" x2="246" y2="267" marker-end="url(#training-objective-arrow)"/>
+  <path class="wire" d="M312 267 C350 267 360 250 392 240" marker-end="url(#training-objective-arrow)"/>
+
+  <!-- what the two colours of arrow are -->
+  <line class="brain" x1="30" y1="336" x2="58" y2="336"/>
+  <text class="ink sans small" x="66" y="340">brain vector, from the trained encoder</text>
+  <line class="text-vec" x1="30" y1="358" x2="58" y2="358"/>
+  <text class="ink sans small" x="66" y="362">text vector, from the frozen text model</text>
+
+  <!-- the unit circle every vector lives on -->
+  <circle class="ring" cx="520" cy="212" r="125"/>
+  <path class="axis" d="M395 212 H645 M520 87 V337"/>
+
+  <!-- the pulls and the push, along the circle, shown while the arrows move -->
+  <g class="event">
+  <path class="pull" d="M493.95 64.28 A150 150 0 0 1 603.88 87.64" marker-end="url(#training-objective-green)"/>
+  <path class="pull" d="M667.72 238.05 A150 150 0 0 0 644.36 128.12" marker-end="url(#training-objective-green)"/>
+  <path class="push" d="M560.67 120.65 A100 100 0 0 0 464.08 129.1" marker-end="url(#training-objective-red)"/>
+  <text class="pull-tag sans name" x="548" y="48" text-anchor="middle">S1 pulled</text>
+  <text class="pull-tag sans name" x="682" y="190">S2 pulled</text>
+  <text class="push-tag sans name" x="420" y="66" text-anchor="middle">S3 pushed</text>
+  </g>
+
+  <!-- the text vectors: fixed -->
+  <line class="text-vec" x1="520" y1="212" x2="608.39" y2="123.61" marker-end="url(#training-objective-amber)"/>
+  <line class="text-vec" x1="520" y1="212" x2="431.61" y2="123.61" marker-end="url(#training-objective-amber)"/>
+  <line class="skip-vec" x1="520" y1="212" x2="608.39" y2="300.39" marker-end="url(#training-objective-grey)"/>
+  <text class="ink mono body" x="636" y="100">the cat sat <tspan class="sub sans small">3 words</tspan></text>
+  <text class="ink mono body" x="410" y="94" text-anchor="end">a dog ran</text>
+  <text class="sub sans small" x="410" y="109" text-anchor="end">3 words</text>
+  <text class="sub mono body" x="636" y="318">we walked home in the rain</text>
+  <text class="sub sans small" x="636" y="334">6 words: never compared</text>
+
+  <!-- the brain vectors: drawn in their trained pose, swung from where they started -->
+  <line class="brain swing v1" x1="520" y1="212" x2="596.96" y2="113.5" marker-end="url(#training-objective-blue)"/>
+  <line class="brain swing v2" x1="520" y1="212" x2="618.5" y2="135.04" marker-end="url(#training-objective-blue)"/>
+  <line class="brain swing v3" x1="520" y1="212" x2="443.04" y2="113.5" marker-end="url(#training-objective-blue)"/>
+  <circle class="hub" cx="520" cy="212" r="3.5"/>
+
+  <!-- the key -->
+  <line class="pull" x1="30" y1="408" x2="62" y2="408"/>
+  <text class="ink sans body" x="70" y="412">pull: to the text it read</text>
+  <line class="push" x1="250" y1="408" x2="282" y2="408"/>
+  <text class="ink sans body" x="290" y="412">push: from a text within loss.band words</text>
+  <line class="skip-vec" x1="560" y1="408" x2="592" y2="408"/>
+  <text class="ink sans body" x="600" y="412">outside the band: never compared</text>
+</svg>

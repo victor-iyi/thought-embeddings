@@ -145,7 +145,7 @@ fn verdict(store: &Store, source: &SourceIndex, entry: &RecordingEntry, cancel: 
   let unit = source
     .units
     .iter()
-    .find(|unit| unit.subject == id.subject && unit.task.as_deref() == Some(id.task.as_str()))
+    .find(|unit| unit.subject == id.subject.as_str() && unit.task.as_deref() == Some(id.task.as_str()))
     .context("no source unit")?;
 
   let native = unit.native.as_ref().context("a unit with no native parse")?;

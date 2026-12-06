@@ -1,18 +1,18 @@
 //! The `verdict.scorecard` artifact: one scoring of one gallery, made once, so an interrupted sweep resumes fold by
 //! fold.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use the_store::{Cancel, Key, Outcome, Recipe, Store, producer};
 
-use super::floors::{fit_digest, gallery_extras, inputs_digest};
+use super::floors::{Batch, Meter, batch, fit_digest, gallery_extras, inputs_digest};
 use super::{produce, read_json, write_json};
-use crate::rank::{KS, rank};
+use crate::rank::KS;
 use crate::scorecard::scorecard;
-use crate::{
-  FloorCache, FloorInputs, FloorSpec, Gallery, Readings, ScoreSource, Scorecard, ScoringContext, VerdictError,
-};
+use crate::{FloorInputs, FloorSpec, Gallery, Ranking, Readings, ScoreSource, Scorecard, ScoringContext, VerdictError};
 
 /// The version of the scorecard artifact's producer, bumped when a scoring yields other numbers for the same inputs.
-pub const SCORECARD_VERSION: u32 = 1;
+pub const SCORECARD_VERSION: u32 = 5;
 
 /// The file of a stored scorecard artifact.
 const FILE: &str = "scorecard.json";
@@ -50,6 +50,8 @@ pub struct CachedScorecard {
   pub floors_found: usize,
   /// Floors ranked and stored while making it; 0 when the scorecard itself was found.
   pub floors_made: usize,
+  /// The `verdict.scorecard` artifact's key: what a run's events, cursor and report name the card by.
+  pub key: Key,
 }
 
 /// The scorecard of `request`: the stored one, else ranked with the source `source` builds (not built when the
@@ -61,7 +63,7 @@ pub struct CachedScorecard {
 ///
 /// # Errors
 ///
-/// The errors of [`rank`] and [`scorecard`], [`VerdictError::Cancelled`] when `cancel` fires (nothing is stored for
+/// The errors of [`rank`](crate::rank) and [`scorecard`], [`VerdictError::Cancelled`] when `cancel` fires (nothing is stored for
 /// the fold in progress), and [`VerdictError::Store`] when the store fails.
 ///
 /// # Examples
@@ -119,6 +121,33 @@ pub fn cached_scorecard<S: ScoreSource>(
   source: impl FnOnce() -> Result<S, VerdictError> + Send,
   cancel: &Cancel,
 ) -> Result<CachedScorecard, VerdictError> {
+  cached_scorecard_counted(store, request, source, cancel, &AtomicUsize::new(0))
+}
+
+/// [`cached_scorecard`], adding one to `passes` for each query whose candidates it lists.
+pub(crate) fn cached_scorecard_counted<S: ScoreSource>(
+  store: &Store,
+  request: &ScorecardRequest<'_>,
+  source: impl FnOnce() -> Result<S, VerdictError> + Send,
+  cancel: &Cancel,
+  passes: &AtomicUsize,
+) -> Result<CachedScorecard, VerdictError> {
+  let meter = Meter::default();
+  let found = cached_scorecard_metered(store, request, source, cancel, &meter);
+
+  passes.fetch_add(meter.passes(), Ordering::Relaxed);
+
+  found
+}
+
+/// [`cached_scorecard`], counting what it ranks and publishes into `meter`.
+pub(crate) fn cached_scorecard_metered<S: ScoreSource>(
+  store: &Store,
+  request: &ScorecardRequest<'_>,
+  source: impl FnOnce() -> Result<S, VerdictError> + Send,
+  cancel: &Cancel,
+  meter: &Meter,
+) -> Result<CachedScorecard, VerdictError> {
   let ScorecardRequest {
     readings_key,
     gallery,
@@ -143,7 +172,7 @@ pub fn cached_scorecard<S: ScoreSource>(
     gallery_extras(gallery),
     request.query_vectors,
     request.universe_vectors,
-    floor_inputs,
+    &floor_inputs,
     fit_digest(&context.fit),
     &context.dataset,
     &context.model,
@@ -155,9 +184,27 @@ pub fn cached_scorecard<S: ScoreSource>(
   let mut made: Option<(Scorecard, usize, usize)> = None;
   let (artifact, outcome) = produce(store, &recipe, |dir| {
     let source = source()?;
-    let cached = FloorCache::new(store).rankings(floors, gallery, inputs, &context.fit, cancel)?;
-    let ranking = rank(gallery, &source, &KS, cancel)?;
-    let card = scorecard(gallery, readings, &ranking, &cached.rankings, context, cancel)?;
+
+    // The model is ranked in the floors' one pass, and the card is scored beside the last floor's publish.
+    let card = |floors: &[(FloorSpec, Ranking)], model: Option<&Ranking>| {
+      let model = model.ok_or_else(|| VerdictError::Shape("the model was not ranked".into()))?;
+
+      scorecard(gallery, readings, model, floors, context, cancel)
+    };
+    let Batch {
+      floors: cached,
+      tail: card,
+    } = batch(
+      store,
+      &floor_inputs,
+      gallery,
+      inputs,
+      &context.fit,
+      cancel,
+      Some(&source),
+      card,
+      meter,
+    )?;
 
     write_json(dir, FILE, &card)?;
     made = Some((card, cached.hits, cached.made));
@@ -171,12 +218,14 @@ pub fn cached_scorecard<S: ScoreSource>(
       outcome,
       floors_found,
       floors_made,
+      key: artifact.key(),
     }),
     None => Ok(CachedScorecard {
       card: read_json(&artifact, FILE)?,
       outcome,
       floors_found: 0,
       floors_made: 0,
+      key: artifact.key(),
     }),
   }
 }

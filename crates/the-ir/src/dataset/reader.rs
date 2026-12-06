@@ -6,21 +6,24 @@ use the_store::{FileEntry, Key, Store};
 
 use super::index::{DatasetIndex, RecordingEntry, level_counts};
 use crate::error::IrError;
+use crate::ids::DatasetId;
 use crate::json::write_json;
 use crate::layout::DATASET_JSON;
 use crate::recording::Recording;
 use crate::text::TextTable;
 
-/// The pin naming dataset `dataset`'s current THE-IR index: `dataset.<dataset>`.
+/// The pin naming dataset `dataset`'s current THE-IR index: `dataset.<dataset>`, as [`DatasetId::pin`] names it.
 ///
 /// # Examples
 ///
 /// ```
-/// assert_eq!(the_ir::dataset_pin("alice-eeg"), "dataset.alice-eeg");
+/// use the_ir::DatasetId;
+///
+/// assert_eq!(the_ir::dataset_pin(&DatasetId::from_static("alice-eeg")), "dataset.alice-eeg");
 /// ```
 #[must_use]
-pub fn dataset_pin(dataset: &str) -> String {
-  format!("dataset.{dataset}")
+pub fn dataset_pin(dataset: &DatasetId) -> String {
+  dataset.pin()
 }
 
 /// A dataset artifact, opened for reading: its index and merged texts; recordings open on demand from the store.
@@ -159,7 +162,7 @@ impl Dataset {
     Ok((index, entries))
   }
 
-  /// Opens the dataset that `store` pins under [`dataset_pin`]`(dataset)`: how a reader finds a dataset by name.
+  /// Opens the dataset that `store` pins under [`DatasetId::pin`]: how a reader finds a dataset by name.
   ///
   /// Returns the index artifact's key with the opened dataset, or `None` if the dataset was never built (there is no
   /// such pin).
@@ -172,13 +175,14 @@ impl Dataset {
   /// # Examples
   ///
   /// ```
-  /// use the_ir::{Dataset, DatasetBuilder, dataset_pin};
+  /// use the_ir::{Dataset, DatasetBuilder, DatasetId};
   /// use the_store::{Determinism, Key, Producer, Recipe, Store};
   ///
   /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
   /// let root = tempfile::tempdir()?;
   /// let store = Store::open(root.path().join("store"))?;
-  /// assert!(Dataset::pinned(&store, "demo")?.is_none(), "never built");
+  /// let demo = DatasetId::from_static("demo");
+  /// assert!(Dataset::pinned(&store, &demo)?.is_none(), "never built");
   ///
   /// // One recording of the `demo` dataset; a real key comes from the recording's recipe.
   /// let recording_dir = tempfile::tempdir()?;
@@ -192,15 +196,15 @@ impl Dataset {
   ///
   ///   Ok(builder.finish(dir, false, "synthetic")?.1)
   /// })?;
-  /// store.pin(&dataset_pin("demo"), &recipe.key())?;
+  /// store.pin(&demo.pin(), &recipe.key())?;
   ///
-  /// let (key, dataset) = Dataset::pinned(&store, "demo")?.ok_or("pinned just above")?;
+  /// let (key, dataset) = Dataset::pinned(&store, &demo)?.ok_or("pinned just above")?;
   /// assert_eq!((key, dataset.index().card.id.as_str()), (recipe.key(), "demo"));
   /// # Ok(())
   /// # }
   /// ```
-  pub fn pinned(store: &Store, dataset: &str) -> Result<Option<(Key, Self)>, IrError> {
-    let pin = dataset_pin(dataset);
+  pub fn pinned(store: &Store, dataset: &DatasetId) -> Result<Option<(Key, Self)>, IrError> {
+    let pin = dataset.pin();
 
     let Some(key) = store.pinned(&pin)? else {
       return Ok(None);

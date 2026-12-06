@@ -1,7 +1,10 @@
 //! Unit tests of the loop that drives the writer, of the job a caller's cancel flag and progress callback become,
 //! and of what a finished parse hands back.
 
+use std::sync::Arc;
+
 use the_adapter::IngestError;
+use the_adapter::mat::{Char, StructElement, Value};
 use the_adapter::samples::Precision;
 use the_store::{Cancel, Key};
 
@@ -76,6 +79,34 @@ fn a_finished_parse_returns_an_entry_for_every_file_it_wrote_hashed_as_the_file_
       "{json} has an entry"
     );
   }
+
+  Ok(())
+}
+
+#[test]
+fn an_element_with_more_or_fewer_values_than_fields_is_refused_before_anything_is_written() -> TestResult {
+  let work = tempfile::tempdir()?;
+  let fields = vec!["content".to_owned()];
+  let mut writer = L2Writer::create(work.path(), VARIABLE, &[1, 1].into(), &fields, Precision::Single)?;
+
+  let names: Arc<[String]> = Arc::from(fields);
+  let text = || Value::Char(Char::from_text("hi"));
+
+  // A value no field names would be emitted under a path no pattern has.
+  let too_many = StructElement::new(0, Arc::clone(&names), vec![text(), text()]);
+  let Err(error @ IngestError::Layout { .. }) = writer.push(too_many) else {
+    panic!("an element with a value no field names is accepted");
+  };
+
+  assert!(error.to_string().contains("sentence 0 has 2 values"), "{error}");
+
+  let too_few = StructElement::new(0, Arc::clone(&names), vec![]);
+  assert!(matches!(writer.push(too_few), Err(IngestError::Layout { .. })));
+
+  assert_eq!(writer.sentences(), 0, "nothing was pushed");
+
+  writer.push(StructElement::new(0, names, vec![text()]))?;
+  assert_eq!(writer.sentences(), 1, "an element that fits is still accepted");
 
   Ok(())
 }

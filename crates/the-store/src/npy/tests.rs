@@ -1,7 +1,7 @@
 //! Unit tests of the NPY header: what the writer emits, and what the parser accepts and refuses.
 
-use super::Dtype;
-use super::header::{HeaderParser, header};
+use super::header::{HeaderParser, compact_header, header};
+use super::{Dtype, npy_bytes};
 use crate::hashing::HEADER_LEN;
 
 #[test]
@@ -90,4 +90,60 @@ fn the_parser_takes_numpy_spellings_and_refuses_anything_else() {
 fn a_header_too_long_for_one_page_is_refused() {
   assert!(header(Dtype::U8, &[u64::MAX; 100]).is_some());
   assert!(header(Dtype::U8, &[u64::MAX; 300]).is_none());
+}
+
+/// The bytes numpy itself writes for an f64 array: the literal header text, spaces to a multiple of 64, a newline.
+fn by_hand(text: &str, values: &[f64]) -> Vec<u8> {
+  let total = (10 + text.len() + 1).next_multiple_of(64);
+  let mut bytes = b"\x93NUMPY\x01\x00".to_vec();
+
+  bytes.extend_from_slice(&u16::try_from(total - 10).unwrap_or_default().to_le_bytes());
+  bytes.extend_from_slice(text.as_bytes());
+  bytes.resize(total - 1, b' ');
+  bytes.push(b'\n');
+
+  for value in values {
+    bytes.extend_from_slice(&value.to_le_bytes());
+  }
+
+  bytes
+}
+
+#[test]
+fn an_npy_header_is_padded_to_64_bytes_and_ends_in_a_newline() -> Result<(), crate::StoreError> {
+  let bytes = npy_bytes(&[2, 3], &[0.0_f64; 6])?;
+  let header = usize::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+
+  assert_eq!((10 + header) % 64, 0);
+  assert_eq!(bytes[9 + header], b'\n');
+  assert_eq!(bytes.len(), 10 + header + 6 * 8);
+
+  Ok(())
+}
+
+#[test]
+fn small_arrays_equal_the_bytes_numpy_writes() -> Result<(), crate::StoreError> {
+  let small: Vec<f64> = (0..6).map(f64::from).collect();
+  let text = "{'descr': '<f8', 'fortran_order': False, 'shape': (2, 3), }";
+
+  assert_eq!(npy_bytes(&[2, 3], &small)?, by_hand(text, &small));
+
+  let wide: Vec<f64> = (0..72).map(f64::from).collect();
+  let text = "{'descr': '<f8', 'fortran_order': False, 'shape': (8, 9), }";
+
+  assert_eq!(npy_bytes(&[8, 9], &wide)?, by_hand(text, &wide));
+
+  let line = "{'descr': '<f8', 'fortran_order': False, 'shape': (3,), }";
+
+  assert_eq!(npy_bytes(&[3], &[1.0_f64, 2.0, 3.0])?, by_hand(line, &[1.0, 2.0, 3.0]));
+
+  Ok(())
+}
+
+#[test]
+fn a_shape_that_does_not_hold_the_data_or_fit_a_header_is_refused() {
+  assert!(npy_bytes(&[2, 3], &[0.0_f64; 5]).is_err());
+  assert!(npy_bytes::<f64>(&[], &[]).is_err());
+  assert!(npy_bytes(&[u64::MAX, 2], &[0.0_f64; 2]).is_err());
+  assert!(compact_header(Dtype::U8, &vec![u64::MAX; 4000]).is_none());
 }

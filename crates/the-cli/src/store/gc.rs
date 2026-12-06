@@ -84,9 +84,7 @@ mod tests {
   use the::store::{BoxError, Determinism, Recipe};
 
   use super::*;
-
-  /// What each test returns: its first error fails it.
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
+  use crate::tests::TestResult;
 
   #[test]
   fn the_line_counts_the_source_records_that_are_gone() {

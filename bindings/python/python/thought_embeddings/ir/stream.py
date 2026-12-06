@@ -6,12 +6,9 @@ Example:
     ('eeg', 'neural', (11, 3, 4))
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import cast
 
-from .layout import StreamKind, _Record
+from .layout import MontageRecord, StreamKind, StreamRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +21,7 @@ class Stream:
         rate_hz (float): Samples per second.
         rate_source (str): Where the rate comes from: the source's header, its documentation, or a measurement.
         channels (tuple[str, ...]): Channel names, one per sample column.
-        montage (Mapping[str, object]): The montage as the IR stores it: name, frame, positions source, channels.
+        montage (MontageRecord): The montage as the IR stores it: name, frame, positions source, channels.
         parts (tuple[int, ...]): Rows of each part file.
         rows (int): Sample rows covered by spans.
         spans (int): Spans.
@@ -42,27 +39,26 @@ class Stream:
     channels: tuple[str, ...]
     # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
     # uses it.
-    montage: Mapping[str, object] = field(hash=False)
+    montage: MontageRecord = field(hash=False)
     parts: tuple[int, ...]
     rows: int
     spans: int
 
     @staticmethod
-    def _from(record: _Record) -> Stream:
+    def _from(record: StreamRecord) -> Stream:
         """Builds a stream from one entry of the native recording record's `streams`."""
-        montage = cast(_Record, record['montage'])
-        channels = cast(list[_Record], montage['channels'])
+        montage = record['montage']
 
         return Stream(
-            name=str(record['name']),
-            kind=cast(StreamKind, str(record['kind'])),
-            rate_hz=float(cast(float, record['rate_hz'])),
-            rate_source=str(record['rate_source']),
-            channels=tuple(str(channel['name']) for channel in channels),
-            montage=MappingProxyType(dict(montage)),
-            parts=tuple(int(cast(int, rows)) for rows in cast(list[object], record['parts'])),
-            rows=int(cast(int, record['rows'])),
-            spans=int(cast(int, record['spans'])),
+            name=record['name'],
+            kind=record['kind'],
+            rate_hz=record['rate_hz'],
+            rate_source=record['rate_source'],
+            channels=tuple(channel['name'] for channel in montage['channels']),
+            montage=montage,
+            parts=tuple(record['parts']),
+            rows=record['rows'],
+            spans=record['spans'],
         )
 
 

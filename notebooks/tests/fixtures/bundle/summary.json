@@ -1,0 +1,3741 @@
+{
+ "broken": {
+  "error": "x"
+ },
+ "cross_reader": {
+  "complete": true,
+  "pairs": [
+   {
+    "arm": "base",
+    "loso": {
+     "folds": [
+      {
+       "scorecard": {
+        "metrics": [
+         {
+          "basis": {
+           "candidates": {
+            "max": 40.0,
+            "mean": 40.0,
+            "median": 40.0,
+            "min": 40.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.1875,
+          "ci": {
+           "high": 0.375,
+           "level": 0.95,
+           "low": 0.0
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.234375,
+             "level": 0.95,
+             "low": -0.21875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.1875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.234375,
+             "level": 0.95,
+             "low": -0.21875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.1875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.234375,
+             "level": 0.95,
+             "low": -0.21875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.1875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.04166666666666674,
+             "level": 0.95,
+             "low": -0.75
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.5833333333333334
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -1.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -1.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.875
+           }
+          ],
+          "name": {
+           "k": 1,
+           "metric": "top"
+          },
+          "p": 0.8100728911813353,
+          "value": 0.125
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 40.0,
+            "mean": 40.0,
+            "median": 40.0,
+            "min": 40.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.6450362305625464,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 0.375
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.35496376943745367,
+             "level": 0.95,
+             "low": -0.2008402633402634
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.6450362305625464
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.35496376943745367,
+             "level": 0.95,
+             "low": -0.2008402633402634
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.6450362305625464
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.35496376943745367,
+             "level": 0.95,
+             "low": -0.2008402633402634
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.6450362305625464
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.03185356310356338,
+             "level": 0.95,
+             "low": -0.5620223526473526
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9579587079587079
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0015004960317460292,
+             "level": 0.95,
+             "low": -0.6245039682539683
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9990079365079365
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0015004960317460292,
+             "level": 0.95,
+             "low": -0.6245039682539683
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9990079365079365
+           }
+          ],
+          "name": {
+           "k": 5,
+           "metric": "top"
+          },
+          "p": 0.41602013629095397,
+          "value": 0.75
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 40.0,
+            "mean": 40.0,
+            "median": 40.0,
+            "min": 40.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.8739917667842616,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 1.0
+          },
+          "floors": [
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.19393093454860022,
+             "level": 0.95,
+             "low": 0.08072643232716392
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8739917667842616
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.19393093454860022,
+             "level": 0.95,
+             "low": 0.08072643232716392
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8739917667842616
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.19393093454860022,
+             "level": 0.95,
+             "low": 0.08072643232716392
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8739917667842616
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.0002913752913753509,
+             "level": 0.95,
+             "low": 8.325008325005268e-05
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9998334998334998
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 10,
+           "metric": "top"
+          },
+          "p": 0.34045422802132985,
+          "value": 1.0
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 40.0,
+            "mean": 40.0,
+            "median": 40.0,
+            "min": 40.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.3862475031169336,
+          "ci": {
+           "high": 0.5834635416666666,
+           "level": 0.95,
+           "low": 0.21201636904761903
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2432022617203239,
+             "level": 0.95,
+             "low": -0.17254235492670886
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.3862475031169336
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2432022617203239,
+             "level": 0.95,
+             "low": -0.17254235492670886
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.3862475031169336
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2432022617203239,
+             "level": 0.95,
+             "low": -0.17254235492670886
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.3862475031169336
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.058928382223836735,
+             "level": 0.95,
+             "low": -0.5509164288993834
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.7345167458803823
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.2380539021164022,
+             "level": 0.95,
+             "low": -0.7814546130952381
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9261739417989419
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.2380539021164022,
+             "level": 0.95,
+             "low": -0.7814546130952381
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9261739417989419
+           }
+          ],
+          "name": {
+           "metric": "mrr"
+          },
+          "p": null,
+          "value": 0.3668154761904762
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 40.0,
+            "mean": 40.0,
+            "median": 40.0,
+            "min": 40.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.8902486402486401,
+          "ci": {
+           "high": 0.9615384615384616,
+           "level": 0.95,
+           "low": 0.8749999999999999
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.07887164918414931,
+             "level": 0.95,
+             "low": -0.0081670066045066
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8902486402486401
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.07887164918414931,
+             "level": 0.95,
+             "low": -0.0081670066045066
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8902486402486401
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.07887164918414931,
+             "level": 0.95,
+             "low": -0.0081670066045066
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8902486402486401
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.011353923853923947,
+             "level": 0.95,
+             "low": -0.09434489121989138
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9757187257187258
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.030301816239316208,
+             "level": 0.95,
+             "low": -0.12232905982905995
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9946581196581197
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.030301816239316208,
+             "level": 0.95,
+             "low": -0.12232905982905995
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9946581196581197
+           }
+          ],
+          "name": {
+           "metric": "rank_percentile"
+          },
+          "p": null,
+          "value": 0.9230769230769231
+         }
+        ],
+        "per_query": {
+         "hit_at": [
+          [
+           0.0,
+           0.0,
+           0.0,
+           0.0,
+           1.0,
+           0.0,
+           0.0,
+           0.0
+          ],
+          [
+           1.0,
+           1.0,
+           0.0,
+           0.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ]
+         ],
+         "ks": [
+          1,
+          5,
+          10
+         ],
+         "rank_percentile": [
+          0.9487179487179487,
+          0.9230769230769231,
+          0.8461538461538461,
+          0.8205128205128205,
+          1.0,
+          0.9743589743589743,
+          0.9487179487179487,
+          0.9230769230769231
+         ],
+         "reciprocal": [
+          0.3333333333333333,
+          0.25,
+          0.14285714285714285,
+          0.125,
+          1.0,
+          0.5,
+          0.3333333333333333,
+          0.25
+         ],
+         "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+         ]
+        }
+       },
+       "subject": "S1"
+      },
+      {
+       "scorecard": {
+        "metrics": [
+         {
+          "basis": {
+           "candidates": {
+            "max": 41.0,
+            "mean": 41.0,
+            "median": 41.0,
+            "min": 41.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.18292682926829268,
+          "ci": {
+           "high": 0.375,
+           "level": 0.95,
+           "low": 0.0
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.22256097560975607,
+             "level": 0.95,
+             "low": -0.21341463414634146
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.18292682926829268
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.22256097560975607,
+             "level": 0.95,
+             "low": -0.21341463414634146
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.18292682926829268
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.22256097560975607,
+             "level": 0.95,
+             "low": -0.21341463414634146
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.18292682926829268
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.08333333333333337,
+             "level": 0.95,
+             "low": -0.7499999999999999
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.5833333333333334
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.49843749999999964,
+             "level": 0.95,
+             "low": -0.9375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.49843749999999964,
+             "level": 0.95,
+             "low": -0.9375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.875
+           }
+          ],
+          "name": {
+           "k": 1,
+           "metric": "top"
+          },
+          "p": 0.8013504422470045,
+          "value": 0.125
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 41.0,
+            "mean": 41.0,
+            "median": 41.0,
+            "min": 41.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.6351051110357916,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 0.375
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3648948889642085,
+             "level": 0.95,
+             "low": -0.15648143576577467
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.6351051110357916
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3648948889642085,
+             "level": 0.95,
+             "low": -0.15648143576577467
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.6351051110357916
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3648948889642085,
+             "level": 0.95,
+             "low": -0.15648143576577467
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.6351051110357916
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0420007076257078,
+             "level": 0.95,
+             "low": -0.551532842157842
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9579587079587079
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.6225198412698413
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9990079365079365
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.6225198412698413
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9990079365079365
+           }
+          ],
+          "name": {
+           "k": 5,
+           "metric": "top"
+          },
+          "p": 0.39280125229312346,
+          "value": 0.75
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 41.0,
+            "mean": 41.0,
+            "median": 41.0,
+            "min": 41.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.8668543490123761,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 1.0
+          },
+          "floors": [
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.2033339042000455,
+             "level": 0.95,
+             "low": 0.0863534821793428
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8668543490123761
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.2033339042000455,
+             "level": 0.95,
+             "low": 0.0863534821793428
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8668543490123761
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.2033339042000455,
+             "level": 0.95,
+             "low": 0.0863534821793428
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8668543490123761
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 0.0002913752913753509,
+             "level": 0.95,
+             "low": 8.325008325005268e-05
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9998334998334998
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 10,
+           "metric": "top"
+          },
+          "p": 0.3188372532559515,
+          "value": 1.0
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 41.0,
+            "mean": 41.0,
+            "median": 41.0,
+            "min": 41.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.38028000532220635,
+          "ci": {
+           "high": 0.5885416666666666,
+           "level": 0.95,
+           "low": 0.21861979166666667
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.24842869444438215,
+             "level": 0.95,
+             "low": -0.18163817923036085
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.38028000532220635
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.24842869444438215,
+             "level": 0.95,
+             "low": -0.18163817923036085
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.38028000532220635
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.24842869444438215,
+             "level": 0.95,
+             "low": -0.18163817923036085
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.38028000532220635
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.07475226399232082,
+             "level": 0.95,
+             "low": -0.5689095114166138
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.7345167458803823
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.37748739252645513,
+             "level": 0.95,
+             "low": -0.6757419808201058
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9261739417989419
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.37748739252645513,
+             "level": 0.95,
+             "low": -0.6757419808201058
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9261739417989419
+           }
+          ],
+          "name": {
+           "metric": "mrr"
+          },
+          "p": null,
+          "value": 0.3628472222222222
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 41.0,
+            "mean": 41.0,
+            "median": 41.0,
+            "min": 41.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "cross_reader"
+           },
+           "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "other_readers",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.8897727272727273,
+          "ci": {
+           "high": 0.965625,
+           "level": 0.95,
+           "low": 0.868671875
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.08636363636363642,
+             "level": 0.95,
+             "low": -0.012294034090909177
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8897727272727273
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.08636363636363642,
+             "level": 0.95,
+             "low": -0.012294034090909177
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8897727272727273
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.08636363636363642,
+             "level": 0.95,
+             "low": -0.012294034090909177
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8897727272727273
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.011070075757575671,
+             "level": 0.95,
+             "low": -0.10177320075757562
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.9763257575757576
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.034375000000000044,
+             "level": 0.95,
+             "low": -0.12084635416666678
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9947916666666667
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.034375000000000044,
+             "level": 0.95,
+             "low": -0.12084635416666678
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9947916666666667
+           }
+          ],
+          "name": {
+           "metric": "rank_percentile"
+          },
+          "p": null,
+          "value": 0.9187500000000001
+         }
+        ],
+        "per_query": {
+         "hit_at": [
+          [
+           0.0,
+           0.0,
+           0.0,
+           1.0,
+           0.0,
+           0.0,
+           0.0,
+           0.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           0.0,
+           0.0,
+           1.0,
+           1.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ]
+         ],
+         "ks": [
+          1,
+          5,
+          10
+         ],
+         "rank_percentile": [
+          0.925,
+          0.95,
+          0.975,
+          1.0,
+          0.8,
+          0.825,
+          0.925,
+          0.95
+         ],
+         "reciprocal": [
+          0.25,
+          0.3333333333333333,
+          0.5,
+          1.0,
+          0.1111111111111111,
+          0.125,
+          0.25,
+          0.3333333333333333
+         ],
+         "rows": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+         ]
+        }
+       },
+       "subject": "S2"
+      }
+     ],
+     "summary": {
+      "dataset": "demo",
+      "denominator": 16,
+      "folds": 2,
+      "gallery": {
+       "kind": "cross_reader"
+      },
+      "per_fold": [
+       {
+        "fit": {
+         "kind": "train_split",
+         "rows": 24
+        },
+        "gallery_key": "da2e81991c216a88e0dfd6eeff1f9a297ee30022ebdb110d84b270d93d975b8a",
+        "model": {
+         "kind": "declared",
+         "trained_on": [
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6"
+         ]
+        },
+        "queries": {
+         "excluded_no_positive": 0,
+         "non_finite": 0,
+         "scored": 8,
+         "total": 8,
+         "unlabelled": 1
+        }
+       },
+       {
+        "fit": {
+         "kind": "train_split",
+         "rows": 25
+        },
+        "gallery_key": "ceb7d6ff5d78ea7f4f42789c9fc845723863aaccc515dee8cdcab241d079b130",
+        "model": {
+         "kind": "declared",
+         "trained_on": [
+          "S1",
+          "S3",
+          "S4",
+          "S5",
+          "S6"
+         ]
+        },
+        "queries": {
+         "excluded_no_positive": 0,
+         "non_finite": 0,
+         "scored": 8,
+         "total": 8,
+         "unlabelled": 0
+        }
+       }
+      ],
+      "positives": "other_readers",
+      "spreads": [
+       {
+        "chance": 0.18521341463414634,
+        "folds": 2,
+        "max": 0.125,
+        "mean": 0.125,
+        "min": 0.125,
+        "name": {
+         "k": 1,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.640070670799169,
+        "folds": 2,
+        "max": 0.75,
+        "mean": 0.75,
+        "min": 0.75,
+        "name": {
+         "k": 5,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.8704230578983189,
+        "folds": 2,
+        "max": 1.0,
+        "mean": 1.0,
+        "min": 1.0,
+        "name": {
+         "k": 10,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.38326375421957,
+        "folds": 2,
+        "max": 0.3668154761904762,
+        "mean": 0.3648313492063492,
+        "min": 0.3628472222222222,
+        "name": {
+         "metric": "mrr"
+        },
+        "sd": 0.002805979290422837
+       },
+       {
+        "chance": 0.8900106837606837,
+        "folds": 2,
+        "max": 0.9230769230769231,
+        "mean": 0.9209134615384615,
+        "min": 0.9187500000000001,
+        "name": {
+         "metric": "rank_percentile"
+        },
+        "sd": 0.0030595966493648583
+       }
+      ],
+      "top1_above_chance": 0,
+      "top1_significant": 0
+     }
+    },
+    "seed": 1
+   }
+  ],
+  "unscored": []
+ },
+ "text": {
+  "complete": true,
+  "pairs": [
+   {
+    "arm": "base",
+    "loso": {
+     "folds": [
+      {
+       "scorecard": {
+        "metrics": [
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.16666666666666666,
+          "ci": {
+           "high": 0.5031250000000007,
+           "level": 0.95,
+           "low": 0.0
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18697916666666645,
+             "level": 0.95,
+             "low": -0.4171875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.5625
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -0.875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -0.875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.875
+           }
+          ],
+          "name": {
+           "k": 1,
+           "metric": "top"
+          },
+          "p": 0.3953230976604179,
+          "value": 0.25
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.8333333333333331,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 0.625
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.20833333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.20833333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.20833333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 5,
+           "metric": "top"
+          },
+          "p": 0.6046769023395819,
+          "value": 0.875
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.9999999999999999,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 1.0
+          },
+          "floors": [
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 10,
+           "metric": "top"
+          },
+          "p": 0.9999999999999991,
+          "value": 1.0
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.4083333333333333,
+          "ci": {
+           "high": 0.7065625000000001,
+           "level": 0.95,
+           "low": 0.26838541666666665
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.29822916666666677,
+             "level": 0.95,
+             "low": -0.13994791666666667
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.29822916666666677,
+             "level": 0.95,
+             "low": -0.13994791666666667
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.29822916666666677,
+             "level": 0.95,
+             "low": -0.13994791666666667
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.16505208333333315,
+             "level": 0.95,
+             "low": -0.41953124999999997
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.7604166666666667
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.27640624999999985,
+             "level": 0.95,
+             "low": -0.6625
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9375
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.27640624999999985,
+             "level": 0.95,
+             "low": -0.6625
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9375
+           }
+          ],
+          "name": {
+           "metric": "mrr"
+          },
+          "p": null,
+          "value": 0.46249999999999997
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 24
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S2",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 1
+           }
+          },
+          "chance": 0.5,
+          "ci": {
+           "high": 0.800625,
+           "level": 0.95,
+           "low": 0.32499999999999996
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17500000000000004
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17500000000000004
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17500000000000004
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.13718749999999988,
+             "level": 0.95,
+             "low": -0.5128125
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.8875000000000001
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18718750000000003,
+             "level": 0.95,
+             "low": -0.613125
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9750000000000001
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18718750000000003,
+             "level": 0.95,
+             "low": -0.613125
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9750000000000001
+           }
+          ],
+          "name": {
+           "metric": "rank_percentile"
+          },
+          "p": null,
+          "value": 0.55
+         }
+        ],
+        "per_query": {
+         "hit_at": [
+          [
+           1.0,
+           0.0,
+           0.0,
+           0.0,
+           0.0,
+           0.0,
+           1.0,
+           0.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           0.0,
+           1.0,
+           1.0,
+           1.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ]
+         ],
+         "ks": [
+          1,
+          5,
+          10
+         ],
+         "rank_percentile": [
+          1.0,
+          0.4,
+          0.6,
+          0.8,
+          0.0,
+          0.19999999999999996,
+          1.0,
+          0.4
+         ],
+         "reciprocal": [
+          1.0,
+          0.25,
+          0.3333333333333333,
+          0.5,
+          0.16666666666666666,
+          0.2,
+          1.0,
+          0.25
+         ],
+         "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+         ]
+        }
+       },
+       "subject": "S1"
+      },
+      {
+       "scorecard": {
+        "metrics": [
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.16666666666666666,
+          "ci": {
+           "high": 0.5031250000000007,
+           "level": 0.95,
+           "low": 0.0
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3364583333333341,
+             "level": 0.95,
+             "low": -0.16666666666666666
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.16666666666666666
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18697916666666645,
+             "level": 0.95,
+             "low": -0.4171875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.5625
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -0.875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.875
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.3125,
+             "level": 0.95,
+             "low": -0.875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.875
+           }
+          ],
+          "name": {
+           "k": 1,
+           "metric": "top"
+          },
+          "p": 0.3953230976604179,
+          "value": 0.25
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.8333333333333331,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 0.5
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.33333333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.33333333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.16666666666666685,
+             "level": 0.95,
+             "low": -0.33333333333333315
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.8333333333333331
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.5
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.5
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": -0.5
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 5,
+           "metric": "top"
+          },
+          "p": 0.6046769023395819,
+          "value": 0.875
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.9999999999999999,
+          "ci": {
+           "high": 1.0,
+           "level": 0.95,
+           "low": 1.0
+          },
+          "floors": [
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": true,
+            "difference": {
+             "high": 1.1102230246251565e-16,
+             "level": 0.95,
+             "low": 1.1102230246251565e-16
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.9999999999999999
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 1.0
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.0,
+             "level": 0.95,
+             "low": 0.0
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 1.0
+           }
+          ],
+          "name": {
+           "k": 10,
+           "metric": "top"
+          },
+          "p": 0.9999999999999991,
+          "value": 1.0
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.4083333333333333,
+          "ci": {
+           "high": 0.6920312500000001,
+           "level": 0.95,
+           "low": 0.27489583333333334
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2836979166666667,
+             "level": 0.95,
+             "low": -0.13343750000000001
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2836979166666667,
+             "level": 0.95,
+             "low": -0.13343750000000001
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.2836979166666667,
+             "level": 0.95,
+             "low": -0.13343750000000001
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.4083333333333333
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.16234374999999984,
+             "level": 0.95,
+             "low": -0.40217013888888875
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.7604166666666667
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.27614583333333315,
+             "level": 0.95,
+             "low": -0.6584375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9375
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.27614583333333315,
+             "level": 0.95,
+             "low": -0.6584375
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9375
+           }
+          ],
+          "name": {
+           "metric": "mrr"
+          },
+          "p": null,
+          "value": 0.4729166666666667
+         },
+         {
+          "basis": {
+           "candidates": {
+            "max": 6.0,
+            "mean": 6.0,
+            "median": 6.0,
+            "min": 6.0
+           },
+           "dataset": "demo",
+           "denominator": 8,
+           "fit": {
+            "kind": "train_split",
+            "rows": 25
+           },
+           "gallery": {
+            "kind": "text"
+           },
+           "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+           "model": {
+            "kind": "declared",
+            "trained_on": [
+             "S1",
+             "S3",
+             "S4",
+             "S5",
+             "S6"
+            ]
+           },
+           "non_finite_candidates": 0,
+           "positives": "one_text",
+           "queries": {
+            "excluded_no_positive": 0,
+            "non_finite": 0,
+            "scored": 8,
+            "total": 8,
+            "unlabelled": 0
+           }
+          },
+          "chance": 0.5,
+          "ci": {
+           "high": 0.800625,
+           "level": 0.95,
+           "low": 0.3243750000000001
+          },
+          "floors": [
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17562499999999995
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 0
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17562499999999995
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 1
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": 0.3006250000000001,
+             "level": 0.95,
+             "low": -0.17562499999999995
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "length",
+             "tol": 2
+            },
+            "value": 0.5
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.13718749999999988,
+             "level": 0.95,
+             "low": -0.5249999999999999
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "total"
+            },
+            "value": 0.8875000000000001
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18718749999999992,
+             "level": 0.95,
+             "low": -0.6503125000000001
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "multiset"
+            },
+            "value": 0.9750000000000001
+           },
+           {
+            "cleared": false,
+            "difference": {
+             "high": -0.18718749999999992,
+             "level": 0.95,
+             "low": -0.6503125000000001
+            },
+            "fit": {
+             "kind": "none"
+            },
+            "floor": {
+             "floor": "signature",
+             "kind": "profile"
+            },
+            "value": 0.9750000000000001
+           }
+          ],
+          "name": {
+           "metric": "rank_percentile"
+          },
+          "p": null,
+          "value": 0.5750000000000001
+         }
+        ],
+        "per_query": {
+         "hit_at": [
+          [
+           1.0,
+           0.0,
+           0.0,
+           0.0,
+           0.0,
+           0.0,
+           1.0,
+           0.0
+          ],
+          [
+           1.0,
+           1.0,
+           0.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ],
+          [
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0,
+           1.0
+          ]
+         ],
+         "ks": [
+          1,
+          5,
+          10
+         ],
+         "rank_percentile": [
+          1.0,
+          0.6,
+          0.0,
+          0.8,
+          0.6,
+          0.19999999999999996,
+          1.0,
+          0.4
+         ],
+         "reciprocal": [
+          1.0,
+          0.3333333333333333,
+          0.16666666666666666,
+          0.5,
+          0.3333333333333333,
+          0.2,
+          1.0,
+          0.25
+         ],
+         "rows": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+         ]
+        }
+       },
+       "subject": "S2"
+      }
+     ],
+     "summary": {
+      "dataset": "demo",
+      "denominator": 16,
+      "folds": 2,
+      "gallery": {
+       "kind": "text"
+      },
+      "per_fold": [
+       {
+        "fit": {
+         "kind": "train_split",
+         "rows": 24
+        },
+        "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+        "model": {
+         "kind": "declared",
+         "trained_on": [
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6"
+         ]
+        },
+        "queries": {
+         "excluded_no_positive": 0,
+         "non_finite": 0,
+         "scored": 8,
+         "total": 8,
+         "unlabelled": 1
+        }
+       },
+       {
+        "fit": {
+         "kind": "train_split",
+         "rows": 25
+        },
+        "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+        "model": {
+         "kind": "declared",
+         "trained_on": [
+          "S1",
+          "S3",
+          "S4",
+          "S5",
+          "S6"
+         ]
+        },
+        "queries": {
+         "excluded_no_positive": 0,
+         "non_finite": 0,
+         "scored": 8,
+         "total": 8,
+         "unlabelled": 0
+        }
+       }
+      ],
+      "positives": "one_text",
+      "spreads": [
+       {
+        "chance": 0.16666666666666666,
+        "folds": 2,
+        "max": 0.25,
+        "mean": 0.25,
+        "min": 0.25,
+        "name": {
+         "k": 1,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.8333333333333331,
+        "folds": 2,
+        "max": 0.875,
+        "mean": 0.875,
+        "min": 0.875,
+        "name": {
+         "k": 5,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.9999999999999999,
+        "folds": 2,
+        "max": 1.0,
+        "mean": 1.0,
+        "min": 1.0,
+        "name": {
+         "k": 10,
+         "metric": "top"
+        },
+        "sd": 0.0
+       },
+       {
+        "chance": 0.4083333333333333,
+        "folds": 2,
+        "max": 0.4729166666666667,
+        "mean": 0.46770833333333334,
+        "min": 0.46249999999999997,
+        "name": {
+         "metric": "mrr"
+        },
+        "sd": 0.007365695637359922
+       },
+       {
+        "chance": 0.5,
+        "folds": 2,
+        "max": 0.5750000000000001,
+        "mean": 0.5625,
+        "min": 0.55,
+        "name": {
+         "metric": "rank_percentile"
+        },
+        "sd": 0.017677669529663705
+       }
+      ],
+      "top1_above_chance": 2,
+      "top1_significant": 0
+     }
+    },
+    "seed": 1
+   }
+  ],
+  "unscored": []
+ },
+ "text-system": {
+  "groups": [
+   {
+    "arm": "base",
+    "held_out": [
+     "S1",
+     "S2"
+    ],
+    "missing": [
+     {
+      "held_out": "S3",
+      "reason": "no report: the run is not finished, or not evaluated yet",
+      "why": {
+       "kind": "no_report"
+      }
+     },
+     {
+      "held_out": "S4",
+      "reason": "no report: the run is not finished, or not evaluated yet",
+      "why": {
+       "kind": "no_report"
+      }
+     },
+     {
+      "held_out": "S5",
+      "reason": "no report: the run is not finished, or not evaluated yet",
+      "why": {
+       "kind": "no_report"
+      }
+     },
+     {
+      "held_out": "S6",
+      "reason": "no report: the run is not finished, or not evaluated yet",
+      "why": {
+       "kind": "no_report"
+      }
+     }
+    ],
+    "seed": 1,
+    "summary": {
+     "dataset": "demo",
+     "denominator": 16,
+     "folds": 2,
+     "gallery": {
+      "kind": "text"
+     },
+     "per_fold": [
+      {
+       "fit": {
+        "kind": "train_split",
+        "rows": 24
+       },
+       "gallery_key": "d3d96ee2e1e2cfb20470cf93b32713fb8011bad76efe82606edbb4c0bad56bb2",
+       "model": {
+        "kind": "declared",
+        "trained_on": [
+         "S2",
+         "S3",
+         "S4",
+         "S5",
+         "S6"
+        ]
+       },
+       "queries": {
+        "excluded_no_positive": 0,
+        "non_finite": 0,
+        "scored": 8,
+        "total": 8,
+        "unlabelled": 1
+       }
+      },
+      {
+       "fit": {
+        "kind": "train_split",
+        "rows": 25
+       },
+       "gallery_key": "7e8b23a7b77508043f9ec098be05815ac33afd7fe1a1ca2ee570507b76c8d04a",
+       "model": {
+        "kind": "declared",
+        "trained_on": [
+         "S1",
+         "S3",
+         "S4",
+         "S5",
+         "S6"
+        ]
+       },
+       "queries": {
+        "excluded_no_positive": 0,
+        "non_finite": 0,
+        "scored": 8,
+        "total": 8,
+        "unlabelled": 0
+       }
+      }
+     ],
+     "positives": "one_text",
+     "spreads": [
+      {
+       "chance": 0.16666666666666666,
+       "folds": 2,
+       "max": 0.25,
+       "mean": 0.25,
+       "min": 0.25,
+       "name": {
+        "k": 1,
+        "metric": "top"
+       },
+       "sd": 0.0
+      },
+      {
+       "chance": 0.8333333333333331,
+       "folds": 2,
+       "max": 0.875,
+       "mean": 0.875,
+       "min": 0.875,
+       "name": {
+        "k": 5,
+        "metric": "top"
+       },
+       "sd": 0.0
+      },
+      {
+       "chance": 0.9999999999999999,
+       "folds": 2,
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "name": {
+        "k": 10,
+        "metric": "top"
+       },
+       "sd": 0.0
+      },
+      {
+       "chance": 0.4083333333333333,
+       "folds": 2,
+       "max": 0.4729166666666667,
+       "mean": 0.46770833333333334,
+       "min": 0.46249999999999997,
+       "name": {
+        "metric": "mrr"
+       },
+       "sd": 0.007365695637359922
+      },
+      {
+       "chance": 0.5,
+       "folds": 2,
+       "max": 0.5750000000000001,
+       "mean": 0.5625,
+       "min": 0.55,
+       "name": {
+        "metric": "rank_percentile"
+       },
+       "sd": 0.017677669529663705
+      }
+     ],
+     "top1_above_chance": 2,
+     "top1_significant": 0
+    }
+   }
+  ],
+  "label": "text-system",
+  "unscored": [
+   {
+    "arm": "base",
+    "held_out": "S3",
+    "reason": "no report: the run is not finished, or not evaluated yet",
+    "seed": 1
+   },
+   {
+    "arm": "base",
+    "held_out": "S4",
+    "reason": "no report: the run is not finished, or not evaluated yet",
+    "seed": 1
+   },
+   {
+    "arm": "base",
+    "held_out": "S5",
+    "reason": "no report: the run is not finished, or not evaluated yet",
+    "seed": 1
+   },
+   {
+    "arm": "base",
+    "held_out": "S6",
+    "reason": "no report: the run is not finished, or not evaluated yet",
+    "seed": 1
+   }
+  ]
+ }
+}

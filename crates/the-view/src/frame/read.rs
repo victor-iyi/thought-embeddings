@@ -8,7 +8,7 @@ use super::Frame;
 
 impl Frame {
   /// Reads epoch `row` into `out` (`length x channels`, row-major) and each row's validity into `valid`: the kept
-  /// channels, resampled and re-referenced; an invalid row reads zero.
+  /// channels, resampled and re-referenced, and demeaned when the signal says so; an invalid row reads zero.
   ///
   /// # Errors
   ///
@@ -50,6 +50,46 @@ impl Frame {
       }
     }
 
+    if self.signal.demeans() {
+      demean(out, valid, width);
+    }
+
     Ok(())
+  }
+}
+
+/// Subtracts from each channel of `out` (`rows x width`, row-major) its mean over the rows `valid` marks; an invalid
+/// row stays zero, and an epoch with no valid row is left as it is.
+fn demean(out: &mut [f32], valid: &[u8], width: usize) {
+  let mut sums = vec![0.0_f64; width];
+  let mut count = 0_u32;
+
+  for (row, _) in out.chunks_exact(width.max(1)).zip(valid).filter(|&(_, &ok)| ok != 0) {
+    for (sum, &value) in sums.iter_mut().zip(row) {
+      *sum += f64::from(value);
+    }
+
+    count += 1;
+  }
+
+  if count == 0 {
+    return;
+  }
+
+  for sum in &mut sums {
+    *sum /= f64::from(count);
+  }
+
+  for (row, _) in out
+    .chunks_exact_mut(width.max(1))
+    .zip(valid)
+    .filter(|&(_, &ok)| ok != 0)
+  {
+    for (value, &mean) in row.iter_mut().zip(&sums) {
+      // A mean of f32 values, subtracted from one of them, stays in f32's range.
+      #[expect(clippy::cast_possible_truncation, reason = "a difference of f32 values fits an f32")]
+      let centred = (f64::from(*value) - mean) as f32;
+      *value = centred;
+    }
   }
 }

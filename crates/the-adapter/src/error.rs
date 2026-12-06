@@ -10,7 +10,7 @@
 //! use the_adapter::IngestError;
 //!
 //! let error = IngestError::io("missing.mat", std::io::ErrorKind::NotFound.into());
-//! assert!(error.to_string().starts_with("I/O error at missing.mat"));
+//! assert_eq!(error.to_string(), "cannot read or write missing.mat");
 //! assert!(!error.is_cancelled());
 //! ```
 
@@ -28,6 +28,25 @@ use crate::mat::MatError;
 /// for files it reads or writes itself, and [`IngestError::Cancelled`] when its [`Job`](crate::Job) says so. The
 /// errors of the readers and writers it calls ([`IngestError::Mat`], [`IngestError::Mat73`],
 /// [`IngestError::Store`], [`IngestError::Ir`]) convert with `?`. Every other variant is the engine's.
+///
+/// A wrapper says its own context and leaves its cause to [`std::error::Error::source`]; print the chain with
+/// [`the_store::WithCauses`] where only one line of text survives.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::IngestError;
+/// use the_store::WithCauses;
+///
+/// let error = IngestError::NotBuilt("zuco1".into());
+/// assert_eq!(
+///   error.to_string(),
+///   r#"dataset "zuco1" has no source index yet; run `the ingest build --dataset zuco1` first"#
+/// );
+///
+/// let io = IngestError::io("S1.mat", std::io::Error::other("disk full"));
+/// assert_eq!(WithCauses(&io).to_string(), "cannot read or write S1.mat: disk full");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
   /// A MAT file could not be read.
@@ -43,7 +62,7 @@ pub enum IngestError {
   #[error(transparent)]
   Ir(#[from] the_ir::IrError),
   /// A filesystem operation failed.
-  #[error("I/O error at {path}: {source}")]
+  #[error("cannot read or write {path}")]
   Io {
     /// The path involved.
     path: PathBuf,
@@ -51,7 +70,7 @@ pub enum IngestError {
     source: std::io::Error,
   },
   /// JSON could not be read or written.
-  #[error("JSON error at {path}: {source}")]
+  #[error("cannot read or write {path} as JSON")]
   Json {
     /// The file involved.
     path: PathBuf,
@@ -59,7 +78,7 @@ pub enum IngestError {
     source: serde_json::Error,
   },
   /// A file reads in its format but is not what the adapter expects of its dataset's source.
-  #[error("{path}: {reason}")]
+  #[error("{path} is not what this dataset expects: {reason}")]
   Unrecognised {
     /// The file.
     path: PathBuf,
@@ -67,7 +86,7 @@ pub enum IngestError {
     reason: String,
   },
   /// A native artifact does not hold together (a reference out of range, a size that disagrees with its dims).
-  #[error("native artifact at {dir}: {reason}")]
+  #[error("the native artifact at {dir} does not hold together: {reason}")]
   Layout {
     /// The artifact directory.
     dir: PathBuf,
@@ -75,7 +94,7 @@ pub enum IngestError {
     reason: String,
   },
   /// The source folder holds none of the files the adapter recognises.
-  #[error("no {dataset} source files ({expected}) in {}", dir.display())]
+  #[error("found no {dataset} source files ({expected}) in {}; put the dataset's files there", dir.display())]
   NoUnits {
     /// The dataset.
     dataset: String,
@@ -93,7 +112,7 @@ pub enum IngestError {
     path: PathBuf,
   },
   /// No folder was given, its environment variable is unset, and the workspace's `res/` has none.
-  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a thought-embeddings workspace".to_owned(), |path| path.display().to_string()))]
+  #[error("no {what} folder found: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a thought-embeddings workspace".to_owned(), |path| path.display().to_string()))]
   NoDefault {
     /// What was looked for.
     what: &'static str,
@@ -103,13 +122,13 @@ pub enum IngestError {
     tried: Option<PathBuf>,
   },
   /// No source index of the dataset is pinned yet.
-  #[error("dataset {0:?} has no source index: run `the ingest build --dataset {0}` first")]
+  #[error("dataset {0:?} has no source index yet; run `the ingest build --dataset {0}` first")]
   NotBuilt(String),
   /// Work was cancelled; finished files are kept and a rerun resumes after them.
   #[error("cancelled")]
   Cancelled,
   /// Some units failed; the others were published.
-  #[error("{} of {total} units failed: {}", failures.len(), failures.iter().map(|(n, e)| format!("{n}: {e}")).collect::<Vec<_>>().join("; "))]
+  #[error("{} of {total} units failed, and the others were published: {}", failures.len(), failures.iter().map(|(n, e)| format!("{n}: {e}")).collect::<Vec<_>>().join("; "))]
   Files {
     /// Units attempted.
     total: usize,
@@ -118,10 +137,10 @@ pub enum IngestError {
   },
   /// The source index has units whose parity is unchecked or failed; later phases read only a verified source.
   #[error(
-    "the source is not verified: {} unchecked, {} failed parity (run `the ingest verify`){}",
+    "the source is not verified: {} unchecked, {} failed parity{}; run `the ingest verify` first",
     unchecked.len(),
     failed.len(),
-    if failed.is_empty() { String::new() } else { format!("; failed: {}", failed.join(", ")) }
+    if failed.is_empty() { String::new() } else { format!(" ({})", failed.join(", ")) }
   )]
   Unverified {
     /// Units with no parity check yet.
@@ -140,10 +159,10 @@ pub enum IngestError {
     failed: Vec<String>,
   },
   /// A parity state other than `unchecked`, `pass` or `fail`.
-  #[error("unknown parity state {0:?}: expected 'unchecked', 'pass' or 'fail'")]
+  #[error("unknown parity state {0:?}; expected one of unchecked, pass, fail")]
   UnknownParityState(String),
   /// The reference digest directory cannot be used.
-  #[error("reference digests at {dir}: {reason}")]
+  #[error("cannot use the reference digests at {dir}: {reason}")]
   NoReferences {
     /// The directory given.
     dir: PathBuf,
@@ -151,7 +170,10 @@ pub enum IngestError {
     reason: String,
   },
   /// A reference digest was computed from another source file than the one indexed.
-  #[error("the reference for {file} was computed from source {theirs}, but the indexed source is {ours} ({sidecar})")]
+  #[error(
+    "the reference digest for {file} was computed from source {theirs}, but the indexed source is {ours} (as {sidecar} \
+     records); make the reference again from the indexed source"
+  )]
   StaleReference {
     /// The unit.
     file: String,
@@ -163,10 +185,10 @@ pub enum IngestError {
     ours: Key,
   },
   /// An artifact an index names is gone from the store.
-  #[error("artifact {0} named by an index is not in the store")]
+  #[error("artifact {0}, named by an index, is not in the store; build the dataset again")]
   MissingArtifact(Key),
   /// A dataset id no adapter implements.
-  #[error("no adapter lowers dataset {dataset:?}; implemented: {}", implemented.join(", "))]
+  #[error("no adapter reads dataset {dataset:?}; implemented: {}", implemented.join(", "))]
   UnknownDataset {
     /// The id asked for.
     dataset: String,
@@ -174,7 +196,7 @@ pub enum IngestError {
     implemented: &'static [&'static str],
   },
   /// A vendored resource (a montage table, say) does not parse: a bug in the code, not in the data.
-  #[error("vendored {what} is malformed: {reason}")]
+  #[error("the vendored {what} is malformed, a bug in this build: {reason}")]
   Vendored {
     /// The resource.
     what: &'static str,
@@ -188,18 +210,37 @@ pub enum IngestError {
   #[error("dataset {0:?} has no independent reader to check its parse against")]
   NoParity(String),
   /// The dataset names no remote source to fetch from.
-  #[error("dataset {0:?} names no remote source; put its files in its source folder")]
+  #[error("dataset {0:?} has no remote source to fetch from; put its files in its source folder")]
   NoRemote(String),
   /// A download failed.
-  #[error("fetching {url}: {reason}")]
+  #[error("cannot fetch {url}: {reason}")]
   Fetch {
     /// What was fetched.
     url: String,
     /// Why it failed.
     reason: String,
   },
+  /// A blocking call made on a thread where waiting could stall or deadlock: an async runtime's worker, or a rayon
+  /// worker. Its async form runs there instead.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::IngestError;
+  ///
+  /// let error = IngestError::WrongThread { use_instead: "the_ingest::fetch_async" };
+  /// assert_eq!(error.to_string(), "this call cannot run on this thread; use the_ingest::fetch_async");
+  /// ```
+  #[error("this call cannot run on this thread; use {use_instead}")]
+  WrongThread {
+    /// The call to use on such a thread.
+    use_instead: &'static str,
+  },
   /// A downloaded file's bytes do not match the checksum its source publishes.
-  #[error("{}: {algorithm} {actual} does not match the published {expected}", path.display())]
+  #[error(
+    "{} is damaged: its {algorithm} is {actual}, but the source publishes {expected}; fetch it again",
+    path.display()
+  )]
   Checksum {
     /// The file.
     path: PathBuf,

@@ -193,17 +193,34 @@ pub enum Baseline {
   },
 }
 
-/// Finds what a run of `suite` on `machine` is compared with: the newest report in the chain from [`HISTORY`] with
-/// the same suite, hardware and build profile.
+/// Finds what a full run of `suite` on `machine` is compared with: the newest report in the chain from [`HISTORY`]
+/// with the same suite, hardware and build profile that ran every benchmark.
+///
+/// See [`baseline_for`] for a run that named a filter.
+///
+/// # Errors
+///
+/// [`BenchError::Store`] if the pin or the store cannot be read.
+pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baseline, BenchError> {
+  baseline_for(store, machine, suite, &[])
+}
+
+/// Finds what a run of `suite` on `machine` that kept the benchmarks matching `filters` is compared with: the newest
+/// report in the chain from [`HISTORY`] with the same suite, hardware and build profile that ran every benchmark or
+/// ran the same `filters`.
+///
+/// A report of a filtered run holds only some benchmarks, so it is not a baseline for a run of others: every row it
+/// lacks would show no comparison, and the full report behind it would be passed over.
 ///
 /// The walk follows at most 256 links and ends early at a key the store does not hold or cannot read as a report.
 ///
 /// # Errors
 ///
 /// [`BenchError::Store`] if the pin or the store cannot be read.
-pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baseline, BenchError> {
+pub fn baseline_for(store: &Store, machine: &Machine, suite: &str, filters: &[String]) -> Result<Baseline, BenchError> {
   let mut next = store.pinned(HISTORY)?;
   let mut mismatch = None;
+  let mut partial = false;
 
   for _ in 0..MAX_LINKS {
     let Some(key) = next else { break };
@@ -213,16 +230,20 @@ pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baselin
     };
 
     if report.suite == suite {
-      match machine.differs_from(&report.machine) {
-        None => {
-          return Ok(Baseline::Found {
-            key,
-            report: Box::new(report),
-          });
-        }
-        // Only the newest report that does not compare is worth explaining.
-        Some(why) => {
-          mismatch.get_or_insert(why);
+      if !report.options.filters.is_empty() && report.options.filters != filters {
+        partial = true;
+      } else {
+        match machine.differs_from(&report.machine) {
+          None => {
+            return Ok(Baseline::Found {
+              key,
+              report: Box::new(report),
+            });
+          }
+          // Only the newest report that does not compare is worth explaining.
+          Some(why) => {
+            mismatch.get_or_insert(why);
+          }
         }
       }
     }
@@ -232,6 +253,7 @@ pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baselin
 
   let why = match mismatch {
     Some(why) => format!("the last {suite} report does not compare: {why}"),
+    None if partial => format!("the earlier {suite} reports ran only some benchmarks, not these"),
     None => format!("there is no earlier {suite} report"),
   };
 
@@ -269,6 +291,10 @@ pub struct Delta {
   /// Allocations now minus allocations before, or 0 when the change is within the figure's own variation; `None`
   /// unless both reports have the figure.
   pub allocations: Option<i64>,
+  /// Counted operations now minus before, or 0 when the change is within the two counts' own ranges; `None` unless
+  /// both reports count the same unit.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub ops: Option<i64>,
 }
 
 // Noise is the larger of a fixed floor and twice the two runs' own spread. Times within it are not told apart, so a
@@ -326,6 +352,7 @@ fn delta(before: &Measurement, now: &Measurement) -> Option<Delta> {
     verdict,
     peak_bytes: heaps.map(|(was, is)| beyond(difference(is.peak_bytes, was.peak_bytes), range.peak_bytes)),
     allocations: heaps.map(|(was, is)| beyond(difference(is.allocations, was.allocations), range.allocations)),
+    ops: ops_change(before, now),
   })
 }
 
@@ -341,6 +368,13 @@ fn range_sum(before: &Measurement, now: &Measurement) -> Heap {
     allocations: was.allocations.saturating_add(is.allocations),
     allocated_bytes: was.allocated_bytes.saturating_add(is.allocated_bytes),
   }
+}
+
+/// The change in counted operations, when both measurements count the same unit; 0 within the two ranges added up.
+fn ops_change(before: &Measurement, now: &Measurement) -> Option<i64> {
+  let (was, is) = (before.ops.as_ref()?, now.ops.as_ref()?);
+
+  (was.what == is.what).then(|| beyond(difference(is.count, was.count), was.range.saturating_add(is.range)))
 }
 
 /// `change` when it is larger than `range`, else 0.

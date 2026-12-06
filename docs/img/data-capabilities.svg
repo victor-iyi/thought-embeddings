@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 456" width="960" height="456" role="img" aria-labelledby="data-capabilities-title data-capabilities-desc">
+  <title id="data-capabilities-title">A dataset and its capabilities: computed from the data, checked against what an experiment needs</title>
+  <desc id="data-capabilities-desc">A still figure. Left: three recordings feed the dataset index, pinned as dataset.&lt;id&gt;, which holds the card, a key per recording, all texts and the capabilities, and no samples. Right: the fourteen capabilities, with a lamp for each of two synthetic datasets, lit where the dataset has it. reading has text.sentence, text.word, neural.sentence, neural.fixation, events.word, gaze.stream, gaze.features, subjects.multi and stimuli.shared; trials has text.label, neural.trial, subjects.multi, stimuli.shared and tasks.multi. A band marks the two rows the requirement neural.fixation|neural.word_onset reads: reading meets it and runs, trials lacks both and is refused.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1; }
+    .ring { fill: none; stroke: #afb8c1; stroke-width: 1.2; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .arch-fill { fill: #8250df; }
+    .arch-tag { fill: #8250df; }
+    .need { fill: #fff8c5; stroke: #d4a72c; }
+    .need-tag { fill: #9a6700; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tag { fill: #1a7f37; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .on-accent { fill: none; stroke: #ffffff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .ring { stroke: #3d444d; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .arch-fill { fill: #ab7df8; }
+      .arch-tag { fill: #ab7df8; }
+      .need { fill: #272115; stroke: #9e6a03; }
+      .need-tag { fill: #d29922; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tag { fill: #3fb950; }
+      .alert-fill { fill: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .on-accent { stroke: #0d1117; }
+    }
+
+  </style>
+  <defs>
+    <marker id="data-capabilities-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="455" rx="14"/>
+  <text class="cap sans" x="30" y="32">A DATASET AND ITS CAPABILITIES</text>
+
+  <!-- the recordings, each its own artifact -->
+  <rect class="card" x="30" y="50" width="390" height="390" rx="12"/>
+  <text class="ink sans name" x="48" y="76">recordings</text>
+  <g>
+    <rect class="sheet" x="56" y="96" width="76" height="46" rx="5"/>
+    <path class="data-line" d="M64 112 l6 -4 l6 7 l6 -7 l6 7 l6 -7 l6 7 l6 -7 l6 4"/>
+    <path class="data-line" d="M64 128 l6 4 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -4"/>
+    <rect class="sheet" x="56" y="156" width="76" height="46" rx="5"/>
+    <path class="data-line" d="M64 172 l6 -4 l6 7 l6 -7 l6 7 l6 -7 l6 7 l6 -7 l6 4"/>
+    <path class="data-line" d="M64 188 l6 4 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -4"/>
+    <rect class="sheet" x="56" y="216" width="76" height="46" rx="5"/>
+    <path class="data-line" d="M64 232 l6 -4 l6 7 l6 -7 l6 7 l6 -7 l6 7 l6 -7 l6 4"/>
+    <path class="data-line" d="M64 248 l6 4 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -4"/>
+  </g>
+  <path class="wire" d="M132 119 H170 M132 179 H170 M132 239 H170 M170 119 V239 M170 179 H186" marker-end="url(#data-capabilities-arrow)"/>
+
+  <!-- the dataset index: small, no samples -->
+  <rect class="sheet" x="190" y="90" width="214" height="226" rx="8"/>
+  <circle class="arch-fill" cx="210" cy="112" r="7"/>
+  <path class="arch-fill" d="M208.7 117 h2.6 l-1.3 10 Z"/>
+  <text class="ink sans name" x="226" y="112">dataset index</text>
+  <text class="arch-tag mono small" x="226" y="128">dataset.&lt;id&gt;</text>
+  <line class="faint-line" x1="200" y1="142" x2="394" y2="142"/>
+  <g class="ink sans body">
+    <text x="204" y="170">the card</text>
+    <text x="204" y="198">a key per recording</text>
+    <text x="204" y="226">all texts</text>
+    <text x="204" y="254">capabilities</text>
+  </g>
+  <line class="faint-line" x1="200" y1="276" x2="394" y2="276"/>
+  <text class="sub sans body" x="204" y="300">no samples</text>
+  <path class="wire" d="M404 250 H440" marker-end="url(#data-capabilities-arrow)"/>
+
+  <!-- the capabilities of two datasets -->
+  <rect class="card" x="440" y="50" width="490" height="390" rx="12"/>
+  <text class="ink sans name" x="458" y="76">capabilities</text>
+  <text class="ink mono small" x="800" y="76" text-anchor="middle">reading</text>
+  <text class="ink mono small" x="878" y="76" text-anchor="middle">trials</text>
+  <rect class="need" x="458" y="164" width="450" height="35" rx="5"/>
+  <text class="ink mono small" x="470" y="102">text.sentence</text>
+  <circle class="ring" cx="800" cy="98" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="98" r="5.5"/>
+  <circle class="ring" cx="878" cy="98" r="5.5"/>
+  <text class="ink mono small" x="470" y="119">text.word</text>
+  <circle class="ring" cx="800" cy="115" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="115" r="5.5"/>
+  <circle class="ring" cx="878" cy="115" r="5.5"/>
+  <text class="ink mono small" x="470" y="136">text.label</text>
+  <circle class="ring" cx="800" cy="132" r="5.5"/>
+  <circle class="ring" cx="878" cy="132" r="5.5"/>
+  <circle class="data-fill" cx="878" cy="132" r="5.5"/>
+  <text class="ink mono small" x="470" y="160">neural.sentence</text>
+  <circle class="ring" cx="800" cy="156" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="156" r="5.5"/>
+  <circle class="ring" cx="878" cy="156" r="5.5"/>
+  <text class="ink mono small" x="470" y="177">neural.fixation</text>
+  <circle class="ring" cx="800" cy="173" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="173" r="5.5"/>
+  <circle class="ring" cx="878" cy="173" r="5.5"/>
+  <text class="ink mono small" x="470" y="194">neural.word_onset</text>
+  <circle class="ring" cx="800" cy="190" r="5.5"/>
+  <circle class="ring" cx="878" cy="190" r="5.5"/>
+  <text class="ink mono small" x="470" y="211">neural.trial</text>
+  <circle class="ring" cx="800" cy="207" r="5.5"/>
+  <circle class="ring" cx="878" cy="207" r="5.5"/>
+  <circle class="data-fill" cx="878" cy="207" r="5.5"/>
+  <text class="ink mono small" x="470" y="235">events.word</text>
+  <circle class="ring" cx="800" cy="231" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="231" r="5.5"/>
+  <circle class="ring" cx="878" cy="231" r="5.5"/>
+  <text class="ink mono small" x="470" y="252">gaze.stream</text>
+  <circle class="ring" cx="800" cy="248" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="248" r="5.5"/>
+  <circle class="ring" cx="878" cy="248" r="5.5"/>
+  <text class="ink mono small" x="470" y="269">gaze.features</text>
+  <circle class="ring" cx="800" cy="265" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="265" r="5.5"/>
+  <circle class="ring" cx="878" cy="265" r="5.5"/>
+  <text class="ink mono small" x="470" y="293">montage.positions</text>
+  <circle class="ring" cx="800" cy="289" r="5.5"/>
+  <circle class="ring" cx="878" cy="289" r="5.5"/>
+  <text class="ink mono small" x="470" y="317">subjects.multi</text>
+  <circle class="ring" cx="800" cy="313" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="313" r="5.5"/>
+  <circle class="ring" cx="878" cy="313" r="5.5"/>
+  <circle class="data-fill" cx="878" cy="313" r="5.5"/>
+  <text class="ink mono small" x="470" y="334">stimuli.shared</text>
+  <circle class="ring" cx="800" cy="330" r="5.5"/>
+  <circle class="data-fill" cx="800" cy="330" r="5.5"/>
+  <circle class="ring" cx="878" cy="330" r="5.5"/>
+  <circle class="data-fill" cx="878" cy="330" r="5.5"/>
+  <text class="ink mono small" x="470" y="351">tasks.multi</text>
+  <circle class="ring" cx="800" cy="347" r="5.5"/>
+  <circle class="ring" cx="878" cy="347" r="5.5"/>
+  <circle class="data-fill" cx="878" cy="347" r="5.5"/>
+
+  <!-- the requirement an experiment names, and the outcome on each dataset -->
+  <line class="faint-line" x1="458" y1="363" x2="912" y2="363"/>
+  <text class="sub sans small" x="470" y="385">an experiment needs</text>
+  <rect class="need" x="468" y="393" width="228" height="22" rx="5"/>
+  <text class="need-tag mono small" x="478" y="408">neural.fixation|neural.word_onset</text>
+  <g>
+    <circle class="eval-fill" cx="800" cy="399" r="11"/>
+    <path class="on-accent" d="M794.5 399.5 l3.8 3.8 l7 -7.5"/>
+    <text class="eval-tag sans small" x="800" y="427" text-anchor="middle">runs</text>
+  </g>
+  <g>
+    <circle class="alert-fill" cx="878" cy="399" r="11"/>
+    <path class="on-accent" d="M873.5 394.5 l9 9 M882.5 394.5 l-9 9"/>
+    <text class="alert-tag sans small" x="878" y="427" text-anchor="middle">refused</text>
+  </g>
+
+</svg>

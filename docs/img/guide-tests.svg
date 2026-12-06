@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 384" width="960" height="384" role="img" aria-labelledby="guide-tests-title guide-tests-desc">
+  <title id="guide-tests-title">testguard: every test binary runs under its own memory and time budget, and a cache skips the unchanged ones</title>
+  <desc id="guide-tests-desc">An animated loop of twelve seconds. On the left, the budgets file ci/budgets.toml shows one entry, the-store:lib as measured on macOS, with its measured rss_mib and wall_secs, and the rules: an entry measured on this system fails when its memory passes 1.25 times rss_mib plus 64 MiB, any other entry fails past 2 times rss_mib plus 128 MiB, and time past wall_secs only warns. Below it the result cache holds the key of the-verdict:lib, which passed before. On the right four test binaries run in lanes. Each lane has a memory bar with an orange budget line, a dial for time and a result. The cached binary, the-verdict:lib, is answered from the cache at once: its key lights up, a dot moves to its lane, and it reads cached and its memory bar stays empty. the-store:lib and the-view:lib fill their bars below the budget while their dials turn, read passed, and a dot files each key in the cache. A binary that grew fills past its budget line, the part over it turns red, and it reads OVER MEMORY BUDGET; its key is not filed. In a still frame every lane shows its final result and the cache holds three keys. The result cache is the folder given with --cache.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .crate { font-size: 11px; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 9.5px; }
+    .bold { font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .key { fill: #eff2f5; stroke: #8c959f; stroke-width: 1.5; }
+    .key-line { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .track { fill: #ffffff; stroke: #d1d9e0; }
+    .dial { fill: #ffffff; stroke: #d1d9e0; stroke-width: 1.5; }
+    .dial-used { fill: none; stroke: #d4a72c; stroke-width: 3; }
+    .hand { stroke: #1f2328; stroke-width: 2; stroke-linecap: round; }
+    .pivot { fill: #1f2328; }
+    .budget { stroke: #bc4c00; stroke-width: 2; stroke-dasharray: 3 2; }
+
+    .train-fill { fill: #d4a72c; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tag { fill: #bc4c00; }
+    .arch-tag { fill: #8250df; }
+    .eval-tag { fill: #1a7f37; }
+    .pass-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .pass-tag { fill: #1a7f37; }
+    .cached-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .cached-tag { fill: #0969da; }
+    .fail-tint { fill: #ffebe9; stroke: #cf222e; }
+    .fail-tag { fill: #cf222e; }
+    .hit-ring { fill: none; stroke: #0969da; stroke-width: 2; opacity: 0; }
+    .pulse { fill: #0969da; opacity: 0; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .faint-line { stroke: #3d444d; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .key { fill: #212830; stroke: #656c76; }
+      .key-line { stroke: #656c76; }
+      .track { fill: #0d1117; stroke: #3d444d; }
+      .dial { fill: #0d1117; stroke: #3d444d; }
+      .dial-used { stroke: #9e6a03; }
+      .hand { stroke: #f0f6fc; }
+      .pivot { fill: #f0f6fc; }
+      .budget { stroke: #db6d28; }
+      .train-fill { fill: #d29922; }
+      .alert-fill { fill: #f85149; }
+      .alert-tag { fill: #db6d28; }
+      .arch-tag { fill: #ab7df8; }
+      .eval-tag { fill: #3fb950; }
+      .pass-tint { fill: #12261e; stroke: #2ea043; }
+      .pass-tag { fill: #3fb950; }
+      .cached-tint { fill: #121d2f; stroke: #1f6feb; }
+      .cached-tag { fill: #4493f8; }
+      .fail-tint { fill: #25171c; stroke: #f85149; }
+      .fail-tag { fill: #f85149; }
+      .hit-ring { stroke: #4493f8; }
+      .pulse { fill: #4493f8; }
+    }
+
+    /* One loop of 12 s: the cached binary is answered at once (1 to 1.5 s); the others run and finish by 5.6 s;
+       the results hold until 10.8 s, then everything empties for the next run. */
+    .appear, .grow, .hand, .draw, .hop, .hit-ring { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-out; }
+    .grow, .hand, .draw { animation-timing-function: linear; }
+    .draw { stroke-dasharray: 100 100; }
+    .grow { transform-box: fill-box; transform-origin: left center; }
+    .k1 { animation-name: k1; }
+    .k2 { animation-name: k2; }
+    .kh { animation-name: kh; }
+    .m0 { animation-name: m0; }
+    .t0 { animation-name: t0; }
+    .u0 { animation-name: u0; }
+    .b0 { animation-name: b0; }
+    .d0 { animation-name: d0; }
+    .m1 { animation-name: m1; }
+    .t1 { animation-name: t1; }
+    .u1 { animation-name: u1; }
+    .b1 { animation-name: b1; }
+    .d1 { animation-name: d1; }
+    .b2 { animation-name: b2; }
+    .d2 { animation-name: d2; }
+    .m3 { animation-name: m3; }
+    .o3 { animation-name: o3; }
+    .t3 { animation-name: t3; }
+    .u3 { animation-name: u3; }
+    .b3 { animation-name: b3; }
+
+    @keyframes k1 { 0%, 38.33% { opacity: 0; } 40.42%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes k2 { 0%, 46.67% { opacity: 0; } 48.75%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes kh { 0%, 5% { opacity: 0; } 6.67%, 18.33% { opacity: 1; } 21.67%, 100% { opacity: 0; } }
+    @keyframes m0 { 0%, 5% { transform: scaleX(0); } 30%, 90% { transform: scaleX(1); } 95%, 100% { transform: scaleX(0); } }
+    @keyframes t0 { 0%, 5% { transform: rotate(-140deg); } 30%, 90% { transform: rotate(0deg); } 95%, 100% { transform: rotate(-140deg); } }
+    @keyframes u0 { 0%, 5% { stroke-dashoffset: 100; } 30%, 90% { stroke-dashoffset: 0; } 95%, 100% { stroke-dashoffset: 100; } }
+    @keyframes b0 { 0%, 30.83% { opacity: 0; } 32.92%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes d0 { 0%, 33.33% { opacity: 0; transform: translate(0, 0); } 33.75% { opacity: 1; transform: translate(0, 0); } 37.50% { opacity: 1; transform: translate(-486px, 182px); } 38.33% { opacity: 0; transform: translate(-486px, 182px); } 38.75%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes m1 { 0%, 8.33% { transform: scaleX(0); } 38.33%, 90% { transform: scaleX(1); } 95%, 100% { transform: scaleX(0); } }
+    @keyframes t1 { 0%, 8.33% { transform: rotate(-230deg); } 38.33%, 90% { transform: rotate(0deg); } 95%, 100% { transform: rotate(-230deg); } }
+    @keyframes u1 { 0%, 8.33% { stroke-dashoffset: 100; } 38.33%, 90% { stroke-dashoffset: 0; } 95%, 100% { stroke-dashoffset: 100; } }
+    @keyframes b1 { 0%, 39.17% { opacity: 0; } 41.25%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes d1 { 0%, 41.67% { opacity: 0; transform: translate(0, 0); } 42.08% { opacity: 1; transform: translate(0, 0); } 45.83% { opacity: 1; transform: translate(-486px, 142px); } 46.67% { opacity: 0; transform: translate(-486px, 142px); } 47.08%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes b2 { 0%, 13.33% { opacity: 0; } 15.42%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes d2 { 0%, 7.50% { opacity: 0; transform: translate(0, 0); } 7.92% { opacity: 1; transform: translate(0, 0); } 11.67% { opacity: 1; transform: translate(16px, -12px); } 12.50% { opacity: 0; transform: translate(16px, -12px); } 12.92%, 100% { opacity: 0; transform: translate(0, 0); } }
+    @keyframes m3 { 0%, 11.67% { transform: scaleX(0); } 38.33%, 90% { transform: scaleX(1); } 95%, 100% { transform: scaleX(0); } }
+    @keyframes o3 { 0%, 38.33% { transform: scaleX(0); } 45%, 90% { transform: scaleX(1); } 95%, 100% { transform: scaleX(0); } }
+    @keyframes t3 { 0%, 11.67% { transform: rotate(-290deg); } 45%, 90% { transform: rotate(0deg); } 95%, 100% { transform: rotate(-290deg); } }
+    @keyframes u3 { 0%, 11.67% { stroke-dashoffset: 100; } 45%, 90% { stroke-dashoffset: 0; } 95%, 100% { stroke-dashoffset: 100; } }
+    @keyframes b3 { 0%, 45.83% { opacity: 0; } 47.92%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="383" rx="14"/>
+  <g transform="translate(0 -28)">
+  <rect class="sheet" x="24" y="52" width="262" height="160" rx="10"/>
+  <path class="faint-line" d="M24 76 H286"/>
+  <text class="ink mono crate bold" x="38" y="69">ci/budgets.toml</text>
+  <text class="arch-tag mono crate" x="38" y="98">[macos.binary."the-store:lib"]</text>
+  <text class="ink mono crate" x="38" y="116">rss_mib = &lt;measured MiB&gt;</text>
+  <text class="ink mono crate" x="38" y="132">wall_secs = &lt;measured s&gt;</text>
+  <text class="alert-tag sans small" x="38" y="154">memory past 1.25 × rss_mib + 64 MiB: fails</text>
+  <text class="sub sans tag" x="38" y="167">for an entry measured on this system</text>
+  <text class="alert-tag sans small" x="38" y="186">any other: past 2 × rss_mib + 128 MiB: fails</text>
+  <text class="sub sans small" x="38" y="202">time past wall_secs: warns</text>
+  <rect class="cabinet" x="24" y="222" width="262" height="154" rx="10"/>
+  <text class="ink mono crate bold" x="38" y="242">result cache</text>
+  <rect class="drawer" x="36" y="254" width="238" height="24" rx="5"/><circle class="key" cx="56" cy="266" r="5"/><path class="key-line" d="M61 266 H82 M76 266 v4 M80 266 v4"/><text class="ink mono crate" x="96" y="270">the-verdict:lib</text>
+  <g class="appear k1"><rect class="drawer" x="36" y="284" width="238" height="24" rx="5"/><circle class="key" cx="56" cy="296" r="5"/><path class="key-line" d="M61 296 H82 M76 296 v4 M80 296 v4"/><text class="ink mono crate" x="96" y="300">the-store:lib</text></g>
+  <g class="appear k2"><rect class="drawer" x="36" y="314" width="238" height="24" rx="5"/><circle class="key" cx="56" cy="326" r="5"/><path class="key-line" d="M61 326 H82 M76 326 v4 M80 326 v4"/><text class="ink mono crate" x="96" y="330">the-view:lib</text></g>
+  <rect class="hit-ring kh" x="33" y="251" width="244" height="30" rx="7"/>
+  <text class="sub sans small" x="38" y="358">key: hash of binary, arguments, env, files</text>
+  <text class="sub sans small" x="488" y="70">peak memory</text>
+  <text class="alert-tag sans small" x="656" y="70" text-anchor="middle">budget</text>
+  <text class="sub sans small" x="744" y="70" text-anchor="middle">time</text>
+  <rect class="card" x="308" y="86" width="628" height="56" rx="10"/>
+  <text class="ink mono crate bold" x="322" y="118">the-store:lib</text>
+  <rect class="track" x="488" y="107" width="220" height="14" rx="4"/>
+  <rect class="train-fill grow m0" x="488" y="107" width="92.4" height="14" rx="4"/>
+  <line class="budget" x1="656" y1="101" x2="656" y2="127"/>
+  <circle class="dial" cx="744" cy="114" r="14"/>
+  <path class="dial-used draw u0" pathLength="100" d="M744 100 A14 14 0 0 1 753.0 124.7"/>
+  <line class="hand t0" style="transform-origin: 744px 114px" x1="744" y1="114" x2="751.1" y2="122.4"/>
+  <circle class="pivot" cx="744" cy="114" r="2"/>
+  <g class="appear b0"><rect class="pass-tint" x="776" y="103" width="62" height="22" rx="11"/><text class="pass-tag mono tag bold" x="807.0" y="118" text-anchor="middle">passed</text></g>
+  <rect class="card" x="308" y="156" width="628" height="56" rx="10"/>
+  <text class="ink mono crate bold" x="322" y="188">the-view:lib</text>
+  <rect class="track" x="488" y="177" width="220" height="14" rx="4"/>
+  <rect class="train-fill grow m1" x="488" y="177" width="134.4" height="14" rx="4"/>
+  <line class="budget" x1="656" y1="171" x2="656" y2="197"/>
+  <circle class="dial" cx="744" cy="184" r="14"/>
+  <path class="dial-used draw u1" pathLength="100" d="M744 170 A14 14 0 1 1 733.3 193.0"/>
+  <line class="hand t1" style="transform-origin: 744px 184px" x1="744" y1="184" x2="735.6" y2="191.1"/>
+  <circle class="pivot" cx="744" cy="184" r="2"/>
+  <g class="appear b1"><rect class="pass-tint" x="776" y="173" width="62" height="22" rx="11"/><text class="pass-tag mono tag bold" x="807.0" y="188" text-anchor="middle">passed</text></g>
+  <rect class="card" x="308" y="226" width="628" height="56" rx="10"/>
+  <text class="ink mono crate bold" x="322" y="258">the-verdict:lib</text>
+  <rect class="track" x="488" y="247" width="220" height="14" rx="4"/>
+  <circle class="dial" cx="744" cy="254" r="14"/>
+  <circle class="pivot" cx="744" cy="254" r="2"/>
+  <g class="appear b2"><rect class="cached-tint" x="776" y="243" width="64" height="22" rx="11"/><text class="cached-tag mono tag bold" x="808.0" y="258" text-anchor="middle">cached</text></g>
+  <rect class="card" x="308" y="296" width="628" height="56" rx="10"/>
+  <text class="ink sans small bold" x="322" y="328">a binary that grew</text>
+  <rect class="track" x="488" y="317" width="220" height="14" rx="4"/>
+  <rect class="train-fill grow m3" x="488" y="317" width="168.0" height="14" rx="4"/>
+  <rect class="alert-fill grow o3" x="656" y="317" width="42.0" height="14" rx="2"/>
+  <line class="budget" x1="656" y1="311" x2="656" y2="337"/>
+  <circle class="dial" cx="744" cy="324" r="14"/>
+  <path class="dial-used draw u3" pathLength="100" d="M744 310 A14 14 0 1 1 730.8 319.2"/>
+  <line class="hand t3" style="transform-origin: 744px 324px" x1="744" y1="324" x2="733.7" y2="320.2"/>
+  <circle class="pivot" cx="744" cy="324" r="2"/>
+  <g class="appear b3"><rect class="fail-tint" x="776" y="313" width="128" height="22" rx="11"/><text class="fail-tag mono tag bold" x="840.0" y="328" text-anchor="middle">OVER MEMORY BUDGET</text></g>
+  <circle class="pulse hop d0" cx="776" cy="114" r="3.5"/>
+  <circle class="pulse hop d1" cx="776" cy="184" r="3.5"/>
+  <circle class="pulse hop d2" cx="290" cy="266" r="3.5"/>
+
+  </g>
+  <text class="ink sans small" x="24" y="370">A test binary that passed is skipped while nothing it reads has changed; one that grows past its memory budget fails.</text>
+</svg>

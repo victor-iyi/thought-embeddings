@@ -13,8 +13,8 @@ use rayon::prelude::*;
 use the_ir::layout;
 use the_ir::testing::{card, eeg, gaze, reading, trial};
 use the_ir::{
-  Capability, Dataset, DatasetBuilder, DatasetIndex, Event, EventKind, IrError, Level, Recording, Requirement,
-  StreamKind, dataset_pin,
+  Capability, Dataset, DatasetBuilder, DatasetId, DatasetIndex, Event, EventKind, IrError, Level, Recording,
+  Requirement, StreamKind, SubjectId,
 };
 use the_store::{Determinism, Key, Producer, Recipe, Store};
 
@@ -415,7 +415,7 @@ fn a_dataset_refuses_foreign_or_repeated_recordings_and_emptiness() -> TestResul
   assert!(builder.add(fake_key(2), &recording).is_err(), "the same identity twice");
 
   let mut other = card();
-  other.id = "other".to_owned();
+  other.id = DatasetId::from_static("other");
 
   assert!(
     DatasetBuilder::new(other.clone()).add(fake_key(1), &recording).is_err(),
@@ -501,8 +501,9 @@ fn a_dataset_opens_its_recordings_from_the_store() -> TestResult {
 fn a_dataset_is_found_by_its_pin_and_a_lost_one_is_told_from_one_never_built() -> TestResult {
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path().join("store"))?;
+  let (demo, other, lost) = ["demo", "other", "lost"].map(DatasetId::from_static).into();
 
-  assert!(Dataset::pinned(&store, "demo")?.is_none(), "never built");
+  assert!(Dataset::pinned(&store, &demo)?.is_none(), "never built");
 
   // The index is a store artifact, and the pin gives it the dataset's name.
   let recording_dir = folder(root.path(), "recording")?;
@@ -518,29 +519,26 @@ fn a_dataset_is_found_by_its_pin_and_a_lost_one_is_told_from_one_never_built() -
     Ok(builder.finish(dir, false, "test")?.1)
   })?;
 
-  store.pin(&dataset_pin("demo"), &recipe.key())?;
+  store.pin(&demo.pin(), &recipe.key())?;
 
-  let (found, dataset) = Dataset::pinned(&store, "demo")?.ok_or("the dataset pinned just above")?;
+  let (found, dataset) = Dataset::pinned(&store, &demo)?.ok_or("the dataset pinned just above")?;
 
   assert_eq!(found, recipe.key());
   assert_eq!(dataset.dir(), artifact.dir);
   assert_eq!(dataset.index().recordings[0].id, recording.meta().id);
-  assert!(Dataset::pinned(&store, "other")?.is_none(), "another name has no pin");
+  assert!(Dataset::pinned(&store, &other)?.is_none(), "another name has no pin");
 
   // A pin whose artifact the store does not hold is lost, which is not the same as never built.
   let gone = fake_key(9);
-  store.pin(&dataset_pin("lost"), &gone)?;
+  store.pin(&lost.pin(), &gone)?;
 
   assert!(matches!(
-    Dataset::pinned(&store, "lost"),
+    Dataset::pinned(&store, &lost),
     Err(IrError::Lost { pin, key }) if pin == "dataset.lost" && key == gone
   ));
 
-  // A name that cannot be a pin is the store's error.
-  assert!(matches!(
-    Dataset::pinned(&store, "no such/name"),
-    Err(IrError::Store(_))
-  ));
+  // A name that cannot be a pin is not a dataset id, so it never reaches the store.
+  assert!("no such/name".parse::<DatasetId>().is_err());
 
   Ok(())
 }
@@ -760,7 +758,7 @@ fn a_refused_recording_leaves_the_builder_as_it_was() -> TestResult {
     artifact_bytes(&root.path().join("plain"))?
   );
 
-  assert!(!plain.subjects.contains(&"S9".to_owned()));
+  assert!(!plain.subjects.contains(&SubjectId::new("S9")));
 
   Ok(())
 }

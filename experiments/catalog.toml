@@ -1,10 +1,138 @@
 # The experiment catalogue: dataset-agnostic recipes, the protocols they are scored under, and the datasets they are
-# scheduled on. Empty for now; the workspace root is found by this file, so it stays.
+# scheduled on. The workspace root is found by this file, so it stays.
 #
 # - `[[protocol]]`: a way to split and score (`name`, `scope = "within" | "across"`, `requires`, `min_subjects`,
-#   `description`).
+#   `description`), with `validation` (how many training subjects validate) and `split_seed` (the seed of the split's
+#   own choices, never a training seed). `name` is one of `loso`, `loso_stimulus` and `enrollment` (both with
+#   `percent`, the share of stimuli held out or calibrated on), `transfer_task`, and `hold_out_groups` (with `groups`,
+#   how many disjoint groups of subjects the split seed deals; one model per group, trained on none of its subjects,
+#   scores the whole group). `min_subjects` is the fewest subjects a dataset needs: 4 for the one-subject protocols
+#   (one held out, two validating, one training); for `hold_out_groups`, every group must leave three subjects outside
+#   it, and a group needs 6 subjects for a whole-subject sign-flip p-value to reach 0.05, so 12 with `groups = 2`.
+#   `default = true` marks the protocol a run uses when it names none; at most one protocol carries it.
 # - `[[experiment]]`: a recipe (`name`, `honours`, `change`, `role`, `status`, `requires`, `protocols`, `datasets`),
-#   never a dataset. `requires` lists `the_ir::Capability` names (`a|b` means either).
+#   never a dataset. `requires` lists `the_ir::Capability` names (`a|b` means either). `recipe` names a file under
+#   `experiments/`; `tasks` maps each scheduled dataset to the task names it runs on; `seeds` lists the training
+#   seeds. `extends` copies another experiment's recipe, arms, seeds and tasks, and `set` changes recipe fields by
+#   dotted path (`"model.kind" = "windowed"`). `role` is `skeleton`, `baseline` or `arm`; `status` is `unmeasured`
+#   until the experiment has an evidence record, then `measured`.
+# - `[[experiment.arm]]`: one variant of the experiment's recipe (`name`, and `set` as above); every arm runs on
+#   every fold and seed.
 # - `[[experiment.evidence]]`: one number, with its basis, its chance level and the `dataset` it was measured on.
 
-schema = 2
+schema = 3
+
+[[protocol]]
+name = "loso"
+scope = "within"
+description = "Leave one subject out: train on the others, select on two of them, score the one left out"
+requires = ["subjects.multi"]
+min_subjects = 4
+validation = 2                 # named training subjects that validate
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+default = true                 # what a run that names no protocol uses
+
+[[protocol]]
+name = "hold_out_groups"
+scope = "within"
+description = "Hold out disjoint groups of subjects: one model per group, trained on none of its subjects, scores the whole group"
+requires = ["subjects.multi"]
+min_subjects = 12              # two groups of six, each leaving at least three subjects outside it
+validation = 2                 # named training subjects that validate
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+groups = 2                     # disjoint held-out groups the split seed deals
+
+[[protocol]]
+name = "hold_out_stimuli"
+scope = "within"
+description = "Hold out a seeded share of the sentences for every subject at once: one fold, every subject trains, validates and is tested"
+requires = ["stimuli.shared"]  # no subject is held out, so one subject is enough, as the split itself asks
+min_subjects = 1
+validation = 0                 # no validating subjects: a second, disjoint share of the sentences validates
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+percent = 10                   # the share of sentences tested; another 10 validates
+
+[[experiment]]
+name = "berger"
+honours = "Hans Berger, who recorded the first human EEG (1924)"
+role = "baseline"
+status = "unmeasured"
+change = "The base recipe: symmetric multi-positive InfoNCE on fixation epochs, per-anchor length bands"
+recipe = "recipes/berger.toml"
+requires = ["neural.fixation", "text.sentence", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["loso"]
+datasets = ["zuco1"]           # where it is scheduled; the recipe itself names no dataset
+tasks = { zuco1 = ["SR", "NR"] }
+seeds = [42, 43, 44]
+
+  [[experiment.arm]]
+  name = "base"
+
+  [[experiment.arm]]           # the fixed-length control: gaze duration cannot reach the encoder
+  name = "fixed"
+  set = { "view.window" = { onset_ms = [0, 100] } }
+
+  # [[experiment.evidence]]    one record per measured number, with its basis and its dataset; none exists yet
+
+[[experiment]]
+name = "berger-windowed"
+honours = "Hans Berger"
+role = "arm"
+status = "unmeasured"
+change = "The base recipe with the windowed model: one fixed window per word slot (`model.kind = \"windowed\"`), everything else as `berger`"
+extends = "berger"
+set = { "model.kind" = "windowed" }
+requires = ["neural.fixation", "text.sentence", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["loso"]
+datasets = ["zuco1"]
+
+[[experiment]]
+name = "caton"
+honours = "Richard Caton, who recorded the first electrical activity of the brain (1875)"
+role = "baseline"
+status = "unmeasured"
+change = "The brain module (spatial attention on sensor positions, a subject layer, dilated convolutions, a word transformer) trained with D-SigLIP on first-fixation windows of 0.6 s"
+recipe = "recipes/caton.toml"
+requires = ["neural.fixation", "text.word", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["hold_out_stimuli", "hold_out_groups", "loso"]   # hold_out_stimuli first
+datasets = ["zuco1"]           # where it is scheduled; the recipe itself names no dataset
+tasks = { zuco1 = ["SR", "NR"] }
+seeds = [42, 43, 44]
+
+  [[experiment.arm]]
+  name = "base"
+
+  [[experiment.arm]]           # the existing multi-positive InfoNCE in place of D-SigLIP
+  name = "clip"
+  set = { "loss.kind" = "info_nce" }
+
+  [[experiment.arm]]
+  name = "no_subject_layer"
+  set = { "model.brain.subject_layer" = false }
+
+  [[experiment.arm]]           # each word decoded from its own window alone
+  name = "no_context"
+  set = { "model.brain.context" = false }
+
+  [[experiment.arm]]           # 3 s from the first fixation, 300 samples at 100 Hz
+  name = "window_3s"
+  set = { "view.window" = { onset_ms = [0, 3000] }, "model.window" = 300 }
+
+  [[experiment.arm]]           # the control: keyed Gaussian noise in place of every recorded sample
+  name = "noise"
+  set = { "control" = "noise" }
+
+  [[experiment.arm]]           # the control: training targets permuted among the training sentences
+  name = "shuffled"
+  set = { "control" = "shuffled" }
+
+  [[experiment.arm]]           # the linear baseline: the conditioned epoch flattened, ridge to its target
+  name = "ridge"
+  set = { "program" = "ridge" }
+
+  # The eye-movement leak test: the EOG-kind channels alone. It runs only on a dataset with the `channels.eog`
+  # capability; zuco1 has none (its montage holds no EOG-kind channel), so on zuco1 the arm is planned out.
+  [[experiment.arm]]           # the model is built for the frame's EOG channels, however many a dataset has
+  name = "eog_only"
+  set = { "view.channels" = "eog", "model.channels" = 0 }
+  requires = ["channels.eog"]

@@ -230,10 +230,10 @@ fn small(count: usize) -> f32 {
 /// The identity of `subject`'s recording.
 fn id(subject: &str) -> RecordingId {
   RecordingId {
-    dataset: DATASET.to_owned(),
-    subject: subject.to_owned(),
+    dataset: const { the::ir::DatasetId::from_static(DATASET) },
+    subject: the::ir::SubjectId::new(subject),
     session: None,
-    task: "reading".to_owned(),
+    task: the::ir::TaskId::new("reading"),
     run: None,
     aggregate: false,
   }
@@ -277,7 +277,10 @@ fn eye() -> Montage {
 
 /// The card of the synthetic dataset.
 pub(super) fn card() -> DatasetCard {
-  synthetic::card(DATASET, "Benchmark recordings")
+  synthetic::card(
+    const { the::ir::DatasetId::from_static(DATASET) },
+    "Benchmark recordings",
+  )
 }
 
 #[cfg(test)]

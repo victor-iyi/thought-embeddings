@@ -9,7 +9,7 @@ mod tests;
 use std::ops::Range;
 
 pub use cosine::{Cosine, Normalised};
-pub(crate) use gemm::gemm_abt;
+pub use gemm::gemm_abt;
 use rayon::prelude::*;
 
 use crate::{Gallery, VerdictError};
@@ -190,6 +190,13 @@ impl Embeddings {
   pub fn digest(&self) -> String {
     let mut hasher = blake3::Hasher::new();
 
+    self.hash_into(&mut hasher);
+
+    hasher.finalize().to_hex().to_string()
+  }
+
+  /// Feeds the width, then every value's bits (little-endian, row-major), to `hasher`.
+  pub(crate) fn hash_into(&self, hasher: &mut blake3::Hasher) {
     hasher.update(&(self.dim as u64).to_le_bytes());
 
     // Fixed-size batches: one `update` per value would spend more on calls than on hashing.
@@ -200,8 +207,6 @@ impl Embeddings {
       bytes.extend(batch.iter().flat_map(|value| value.to_bits().to_le_bytes()));
       hasher.update(&bytes);
     }
-
-    hasher.finalize().to_hex().to_string()
   }
 }
 

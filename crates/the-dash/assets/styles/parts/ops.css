@@ -1,0 +1,396 @@
+/* Operations, on top of the form parts: the launch forms, the command preview, job rows with their controls and log,
+   the confirmation dialog, the Sync page's pair of actions and the Models page's cards. */
+
+/* ---------------------------------------------------------------- kinds of work */
+
+/* The kinds of work as a row of cards: an icon badge, the name and a few words; the one open is ringed in its tone. */
+.ops-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.ops-kind {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ease), background var(--ease), transform var(--ease);
+}
+
+.ops-kind .ic-badge {
+  grid-row: span 2;
+}
+
+.ops-kind small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-kind:hover {
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--rule));
+}
+
+.ops-kind[aria-pressed='true'] {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
+  box-shadow: 0 0 0 1px var(--tone);
+}
+
+.ops-kind:focus-visible {
+  outline: 2px solid var(--tone);
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .ops-kind small {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-kind {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------- forms */
+
+.ops-panel > div {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* A fieldset that lays out as a `.field`: only the browser's frame is taken off. */
+.ops-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ops-field[disabled],
+.ops-field :disabled {
+  opacity: 0.6;
+}
+
+.ops-why-box > summary {
+  cursor: pointer;
+}
+
+.ops-why {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-2) 0 0;
+  padding-left: 1.2em;
+  list-style: disc;
+}
+
+.ops-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.ops-advanced > summary {
+  width: max-content;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.ops-advanced[open] > summary {
+  margin-bottom: var(--space-3);
+}
+
+/* ---------------------------------------------------------------- the primary action and its command */
+
+.ops-launch {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.button.danger-quiet {
+  color: var(--role-held-out);
+}
+
+.button[aria-busy='true'] {
+  cursor: progress;
+}
+
+.ops-status {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+/* A training job's likely length, beside its button: the summary bold, its basis muted after it. */
+.ops-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ops-estimate:empty {
+  display: none;
+}
+
+.ops-estimate > .icon {
+  align-self: center;
+  color: var(--role-model);
+}
+
+.ops-estimate[data-known='false'] > .icon {
+  color: var(--role-caution);
+}
+
+.ops-status:empty {
+  display: none;
+}
+
+.ops-status[data-tone='error'],
+.job-message[data-tone='error'] {
+  color: var(--role-held-out);
+}
+
+.ops-status[data-tone='ok'] {
+  color: var(--role-model);
+}
+
+.ops-command {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ops-command-label {
+  flex: none;
+  padding-top: 3px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.ops-command-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px var(--space-2);
+  border-radius: 4px;
+  background: var(--surface-sunk);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .ops-command {
+    flex-wrap: wrap;
+  }
+
+  .ops-command-label {
+    flex-basis: 100%;
+    padding-top: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- jobs */
+
+.jobs {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-row {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--rule);
+}
+
+.job-row:first-child {
+  border-top: 0;
+}
+
+.job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.job-label {
+  flex: 1 1 14em;
+  min-width: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.job-actions {
+  gap: var(--space-1);
+}
+
+.job-actions:empty,
+.job-message:empty {
+  display: none;
+}
+
+.job-details > summary {
+  width: max-content;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.job-details[open] {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.job-log {
+  min-height: 0;
+}
+
+.job-log:empty::before {
+  content: 'No output yet.';
+  color: var(--text-muted);
+}
+
+.job-log-box {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.job-log-box > p {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- the confirmation dialog */
+
+.ops-dialog {
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-4);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.ops-dialog::backdrop {
+  background: color-mix(in srgb, #000 40%, transparent);
+}
+
+.ops-dialog > h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+}
+
+.ops-dialog-actions {
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* ---------------------------------------------------------------- Sync */
+
+.ops-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
+}
+
+.ops-pair h3 {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- Models */
+
+.model-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.model-card[data-model] .model-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.model-name {
+  margin: 0 auto 0 0;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.chip.recommended {
+  border-color: var(--role-model);
+  background: var(--tint-model);
+  color: var(--text);
+}
+
+.model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.model-actions .ops-launch {
+  display: contents;
+}
+
+.model-actions .ops-launch > .ops-status {
+  flex-basis: 100%;
+}
+
+.jobs-box > p:empty,
+.jobs:empty {
+  display: none;
+}
+
+.model-jobs .jobs {
+  border-top: 1px solid var(--rule);
+}
+
+.model-actions .ops-status {
+  order: 1;
+}
+
+.model-actions .ops-status[data-tone='ok'] {
+  display: none;
+}

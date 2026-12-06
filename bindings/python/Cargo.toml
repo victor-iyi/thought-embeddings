@@ -11,11 +11,22 @@ authors.workspace = true
 name = "_native"
 crate-type = ["cdylib"]
 
+[features]
+# The GPU backends, forwarded to the facade. The wheel already holds the ones its target can use (the target tables
+# below), so these only add `rocm` or force one on another target.
+metal = ["the/metal"]
+cuda = ["the/cuda"]
+rocm = ["the/rocm"]
+vulkan = ["the/vulkan"]
+
 [dependencies]
-the.workspace = true
+# `thought_embeddings.demo_workspace` writes the facade's demo workspace, behind its `testing` feature. That feature
+# forwards only the view crate's `testing`, which this crate already links below, so no other helper enters the wheel.
+the = { workspace = true, features = ["testing"] }
 blake3.workspace = true
-# `experimental-inspect` embeds every signature and docstring in the library, for `tools/stub-gen`.
-pyo3 = { workspace = true, features = ["experimental-inspect"] }
+# `experimental-inspect` embeds every signature and docstring in the library, for `tools/stub-gen`;
+# `multiple-pymethods` lets a class's methods sit in several files, so no binding file outgrows its module.
+pyo3 = { workspace = true, features = ["experimental-inspect", "multiple-pymethods"] }
 # Recording and unit artifacts are looked up in the store on every core.
 rayon.workspace = true
 serde.workspace = true
@@ -24,7 +35,18 @@ serde_json.workspace = true
 # `tempfile` is already in the view crate's locked closure (its own and the facade's dev builds turn the feature on),
 # so no producer key changes.
 the-view = { workspace = true, features = ["testing"] }
+# For `#[derive(Closed)]` on the closed sets this crate adds; the facade already links it, so no producer key changes.
+the-store.workspace = true
 tracing.workspace = true
+
+# One build serves every machine of its operating system: a backend that finds no device on this machine is skipped by
+# `auto`, and Flex is always there. Metal is Apple's; CUDA and Vulkan load their driver libraries when they are first
+# used, so neither needs a toolkit to build. ROCm stays opt-in (the `rocm` feature).
+[target.'cfg(target_os = "macos")'.dependencies]
+the = { workspace = true, features = ["metal"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+the = { workspace = true, features = ["cuda", "vulkan"] }
 
 [build-dependencies]
 pyo3-build-config.workspace = true

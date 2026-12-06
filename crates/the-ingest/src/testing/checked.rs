@@ -5,7 +5,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use the_adapter::{Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Artifact, Cancel, FileEntry, Producer, producer};
 
 use super::demo::{Demo, lower_text};
@@ -61,8 +61,8 @@ impl CheckedDemo {
 }
 
 impl Adapter for CheckedDemo {
-  fn id(&self) -> &'static str {
-    Demo::ID
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(Demo::ID) }
   }
 
   fn card(&self) -> DatasetCard {

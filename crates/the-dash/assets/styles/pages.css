@@ -1,0 +1,219 @@
+/* Pages: the rules one page needs (commands, the Run header, recipe lines, the histogram, share rows). */
+
+/* ---------------------------------------------------------------- page parts */
+
+/* A run in a list: its state, its name on one line and its tags, then what it scored and when. */
+.run-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.run-row-head > .chip {
+  flex: none;
+}
+
+.run-row-name {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-row-tags {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.run-row-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.run-row-body > .run-row-when {
+  margin-left: auto;
+}
+
+/* A command and its copy button. */
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command code {
+  min-width: 0;
+  padding: 3px var(--space-2);
+  border-radius: 4px;
+  background: var(--surface-sunk);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.commands {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* The Run page's header: state and name, then the coordinates, then the run's facts. */
+.run-head {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.run-head .run-name {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.histogram {
+  width: 100%;
+  height: auto;
+  max-height: 170px;
+}
+
+.histogram rect {
+  fill: var(--role-model);
+}
+
+.share-row {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.share-row > .row {
+  justify-content: space-between;
+  font-size: var(--text-sm);
+}
+
+/* The Runs page's controls: the filter, how the rows are shown beside it, and Compare at the right. On a phone the
+   filter and Compare share the first line and the view controls take one line under them, so the table starts high. */
+.runs-head > .runs-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(100%, 360px);
+}
+
+.runs-search > .icon {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.runs-search > input[type='search'] {
+  width: 100%;
+  padding-left: 32px;
+}
+
+.runs-progress {
+  display: grid;
+  gap: 4px;
+  min-width: 120px;
+}
+
+.runs-foot b {
+  color: var(--text);
+}
+
+.runs-head > .runs-view {
+  margin-right: auto;
+}
+
+@media (max-width: 760px) {
+  .runs-head {
+    gap: var(--space-2);
+  }
+
+  .runs-head > .runs-search {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .runs-head > .runs-view {
+    order: 3;
+    flex: 1 1 100%;
+    margin-right: 0;
+  }
+
+  .runs-head > .runs-view > select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .runs-head .runs-wide {
+    display: none;
+  }
+}
+
+/* Signals: the reading track under the traces and its key. */
+.lanes .lane-event:hover rect {
+  stroke: var(--text);
+  stroke-opacity: 1;
+}
+
+.lanes .lane-fixation rect {
+  transition: transform var(--ease);
+}
+
+.lane-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  padding-left: 92px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.lane-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lane-ramp {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+}
+
+.lane-swatch {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 2px solid var(--role-model);
+}
+
+.lane-swatch[data-arc='back'] {
+  border-top: 2px dashed var(--role-held-out);
+}
+
+.lane-stats {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.lane-stats b {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}

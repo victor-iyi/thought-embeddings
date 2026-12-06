@@ -63,26 +63,11 @@ pub mod parity;
 pub mod probe;
 pub mod samples;
 pub mod source;
+#[cfg(feature = "strategies")]
+pub mod testing;
 
 pub use adapter::{Adapter, Compared, Job, Lowering, Native, Parity, Remote, RemoteFile, Unit};
 pub use ahead::ahead;
 pub use error::IngestError;
 pub use probe::{Probe, VariableProbe, probe, probe_with};
 pub use source::Source;
-
-use the_store::CrateStatus;
-
-/// This crate's status, as listed in `the::CRATES`.
-///
-/// # Examples
-///
-/// ```
-/// assert_eq!(the_adapter::STATUS.name, "the-adapter");
-/// assert!(the_adapter::STATUS.built);
-/// ```
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-adapter",
-  phase: 1,
-  built: true,
-  summary: "The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)",
-};

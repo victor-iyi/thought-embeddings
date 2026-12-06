@@ -1,0 +1,83 @@
+# The root lock of the shared lock vector: the facade `the` over `the-store`, which pulls blake3 and tempfile; tempfile
+# pulls getrandom 0.4 and windows-sys 0.61, while a package outside the closure holds the older lines of both.
+version = 4
+
+[[package]]
+name = "blake3"
+version = "1.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[[package]]
+name = "getrandom"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2222222222222222222222222222222222222222222222222222222222222222"
+
+[[package]]
+name = "getrandom"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3333333333333333333333333333333333333333333333333333333333333333"
+
+[[package]]
+name = "outside"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4444444444444444444444444444444444444444444444444444444444444444"
+dependencies = [
+ "getrandom 0.3.4",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "proptest"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5555555555555555555555555555555555555555555555555555555555555555"
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6666666666666666666666666666666666666666666666666666666666666666"
+dependencies = [
+ "getrandom 0.4.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "the"
+version = "0.1.0"
+dependencies = [
+ "the-store",
+]
+
+[[package]]
+name = "the-cli"
+version = "0.1.0"
+dependencies = [
+ "outside",
+ "the",
+]
+
+[[package]]
+name = "the-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "proptest",
+ "tempfile",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.60.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7777777777777777777777777777777777777777777777777777777777777777"
+
+[[package]]
+name = "windows-sys"
+version = "0.61.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8888888888888888888888888888888888888888888888888888888888888888"

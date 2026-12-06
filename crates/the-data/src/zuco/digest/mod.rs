@@ -33,7 +33,7 @@ use rayon::prelude::*;
 use the_adapter::IngestError;
 use the_adapter::mat::{ArrayClass, NumericClass, decode_utf16_le};
 use the_adapter::parity::{Digest, PatternDigest};
-use the_store::Cancel;
+use the_store::{Cancel, Key};
 
 use super::l2::L2File;
 use super::layout::{Frame, kind, node};
@@ -369,7 +369,7 @@ fn feed(
 /// A pattern's digest entry: its hash in hex (64 digits) and its count.
 fn finish(pattern: &Pattern) -> PatternDigest {
   PatternDigest {
-    blake3: pattern.hasher.finalize().to_hex().to_string(),
+    blake3: Key::from(pattern.hasher.finalize()),
     count: pattern.count,
   }
 }

@@ -6,10 +6,16 @@
 
 mod accessors;
 mod build;
+mod durations;
 mod fold;
+mod folds;
 mod open;
+mod pipeline;
+mod positions;
 mod read;
+mod reads;
 mod source;
+mod units;
 
 use std::sync::Arc;
 
@@ -18,15 +24,20 @@ use the_store::{Cancel, Key, Store};
 use crate::epochs::Epochs;
 use crate::signal::Signal;
 
+pub use durations::{AnchorFacts, WordReading};
 pub(crate) use fold::Folded;
+pub use folds::FoldFrame;
+pub use positions::Positions;
+pub use reads::{Read, ReadRole};
 pub(crate) use source::Source;
+pub use units::UnitMembers;
 
 /// Marks an absent subject, unit, stimulus or recording in a frame's and a batch's per-epoch values.
 pub const UNSET: u32 = u32::MAX;
 
 // A frame stores nothing, but its id keys every fit made in it: a change to what a frame derives must bump this.
 /// The frame derivation's version.
-pub const FRAME_VERSION: u32 = 1;
+pub const FRAME_VERSION: u32 = 2;
 
 /// A view's epochs read one way, optionally inside one fold of a split: what fits are made in and batches packed from.
 ///
@@ -96,6 +107,8 @@ pub struct Frame {
   lengths: Arc<[u32]>,
   /// Each epoch row's group event's text, as a content id, or `NO_TEXT`.
   texts: Arc<[u64]>,
+  /// Each epoch row's group event's word, as a content id, or `NO_TEXT` for an event of no one word.
+  words: Arc<[u64]>,
   /// The selected epochs' rows, rising.
   all: Arc<[u32]>,
   /// The fold, when the frame is in one.
@@ -103,3 +116,6 @@ pub struct Frame {
   /// Polled by the frame's builds (fits, band power): the view's token, unless replaced.
   cancel: Cancel,
 }
+
+#[cfg(test)]
+mod tests;

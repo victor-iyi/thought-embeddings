@@ -424,7 +424,12 @@ impl TextTable {
     }
 
     let mut units = Vec::with_capacity(self.len());
-    let mut bytes = Vec::with_capacity(self.iter().map(|(_, _, text)| text.len()).sum());
+    // Counted without decoding any text: a mapped table sums its stored lengths, which `open` checked.
+    let capacity = self.mapped.as_ref().map_or_else(
+      || self.units.values().map(|(_, text)| text.len()).sum(),
+      |mapped| mapped.text_bytes(),
+    );
+    let mut bytes = Vec::with_capacity(capacity);
 
     for (id, level, text) in self.iter() {
       units.push([id.0, u64::from(level.code()), bytes.len() as u64, text.len() as u64]);

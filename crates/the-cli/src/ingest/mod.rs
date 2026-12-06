@@ -23,8 +23,8 @@
 //! the --json ingest status
 //! ```
 
-mod build;
-mod fetch;
+pub(crate) mod build;
+pub(crate) mod fetch;
 #[cfg(test)]
 mod fixture;
 mod index;
@@ -43,7 +43,7 @@ use the::data;
 use the::ingest::{IngestError, Options, default_parity, default_source, source_dir};
 use the::store::{Cancel, Store, StoreError};
 
-use self::build::build;
+use self::build::{build, report};
 use self::fetch::print_fetch;
 use self::probe::probe_file;
 use self::status::status;
@@ -57,27 +57,42 @@ const DEFAULT_DATASET: &str = the::data::DEFAULT;
 #[derive(Debug, Subcommand)]
 pub enum Action {
   /// Show a MAT v5 file's field tree: every path pattern with its classes, storage types, dims and counts.
+  #[command(after_long_help = examples!(
+    "the ingest probe res/data/zuco1/task1-SR/resultsZAB_SR.mat",
+    "the --json ingest probe resultsZAB_SR.mat",
+  ))]
   Probe {
     /// The `.mat` file, in the MAT v5 format (a v7.3 file is HDF5 and is refused).
     file: PathBuf,
   },
   /// Download a dataset's published files into its source folder: in parallel, resumable, checksummed.
+  #[command(after_long_help = examples!(
+    "the ingest fetch --dataset zuco1",
+    "the ingest fetch --dataset zuco2 --source /mnt/data/zuco2 --downloads 4",
+  ))]
   Fetch {
-    /// The dataset id.
+    /// The dataset, by id.
     #[arg(long, default_value = DEFAULT_DATASET)]
     dataset: String,
     /// Where the files go [default: the dataset id under an absolute `$THE_DATA`, else under `res/data`].
     #[arg(long, value_name = "DIR")]
     source: Option<PathBuf>,
     /// Downloads at once (0 counts as 1; at most 6) [default: 6].
-    #[arg(long, alias = "jobs")]
+    #[arg(long, value_name = "N", alias = "jobs")]
     downloads: Option<usize>,
+    /// List the remote again even when the pinned source index already names every file.
+    #[arg(long)]
+    refresh: bool,
   },
   /// Parse and lower every unit of a dataset into the store, index and pin it; a rerun on an unchanged source does
   /// nothing.
   #[command(alias = "parse")]
+  #[command(after_long_help = examples!(
+    "the ingest build --dataset zuco1",
+    "the ingest build --dataset zuco1 --fetch --jobs 4",
+  ))]
   Build {
-    /// The dataset id.
+    /// The dataset, by id.
     #[arg(long, default_value = DEFAULT_DATASET)]
     dataset: String,
     /// The dataset's source folder [default: the dataset id under an absolute `$THE_DATA`, else under `res/data`].
@@ -87,21 +102,29 @@ pub enum Action {
     #[arg(long)]
     fetch: bool,
     /// Units run at once (0 counts as 1) [default: the available cores, fewer on a small-memory machine].
-    #[arg(long)]
+    #[arg(long, value_name = "N")]
     jobs: Option<usize>,
     /// With `--fetch`: downloads at once (0 counts as 1; at most 6) [default: 6].
-    #[arg(long, requires = "fetch")]
+    #[arg(long, value_name = "N", requires = "fetch")]
     downloads: Option<usize>,
+    /// With `--fetch`: list the remote again even when the pinned source index already names every file.
+    #[arg(long, requires = "fetch")]
+    refresh: bool,
   },
-  /// What is built: per unit, its sources, native artifact and parity, and the dataset index.
+  /// Show what is built: per unit, its sources, native artifact and parity, and the dataset index.
+  #[command(after_long_help = examples!("the ingest status", "the --json ingest status --dataset zuco1"))]
   Status {
     /// Only this dataset [default: every implemented one].
     #[arg(long)]
     dataset: Option<String>,
   },
   /// Compare every unit's native digest with an independent reader's (`<stem>.json`) and record the result.
+  #[command(after_long_help = examples!(
+    "the ingest verify --dataset zuco1",
+    "the ingest verify --dataset zuco1 --parity /mnt/parity/zuco1 --allow-missing",
+  ))]
   Verify {
-    /// The dataset id.
+    /// The dataset, by id.
     #[arg(long, default_value = DEFAULT_DATASET)]
     dataset: String,
     /// The folder of reference digests [default: the dataset id under an absolute `$THE_PARITY`, else under
@@ -112,7 +135,7 @@ pub enum Action {
     #[arg(long)]
     allow_missing: bool,
     /// Units digested at once (0 counts as 1) [default: the available cores, fewer on a small-memory machine].
-    #[arg(long)]
+    #[arg(long, value_name = "N")]
     jobs: Option<usize>,
   },
 }
@@ -198,10 +221,12 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
       dataset,
       source,
       downloads,
+      refresh,
     } => {
       let adapter = data::adapter(dataset)?;
       let root = or_default(source.as_deref(), dataset, source_dir)?;
-      let summary = the::ingest::fetch(store, adapter, &root, &options(None).with_downloads(*downloads))?;
+      let options = options(None).with_downloads(*downloads).with_refresh(*refresh);
+      let summary = the::ingest::fetch(store, adapter, &root, &options)?;
       print_fetch(&summary, json)?;
 
       Ok(ExitCode::SUCCESS)
@@ -212,25 +237,27 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
       fetch,
       jobs,
       downloads,
+      refresh,
     } => {
       let adapter = data::adapter(dataset)?;
-      let options = options(*jobs).with_downloads(*downloads);
+      let options = options(*jobs).with_downloads(*downloads).with_refresh(*refresh);
+
+      if !*fetch {
+        let root = or_default(source.as_deref(), dataset, default_source)?;
+
+        return build(store, adapter, &root, &options, json);
+      }
+
+      // Units start as their files land; both legs have ended by the time anything prints.
+      let root = or_default(source.as_deref(), dataset, source_dir)?;
+      let (fetched, built) = the::ingest::fetch_and_build_blocking(store, adapter, &root, &options)?;
 
       // With `--json` the fetch is not printed on its own: one run prints one document, and the build's holds it.
-      let (root, fetched) = if *fetch {
-        let root = or_default(source.as_deref(), dataset, source_dir)?;
-        let summary = the::ingest::fetch(store, adapter, &root, &options)?;
+      if !json {
+        print_fetch(&fetched, false)?;
+      }
 
-        if !json {
-          print_fetch(&summary, false)?;
-        }
-
-        (root, Some(summary))
-      } else {
-        (or_default(source.as_deref(), dataset, default_source)?, None)
-      };
-
-      build(store, adapter, &root, &options, fetched.as_ref(), json)
+      report(store, &built, Some(&fetched), json)
     }
     Action::Verify {
       dataset,

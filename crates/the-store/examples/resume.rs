@@ -18,7 +18,7 @@ const ROWS: u32 = 1000;
 
 /// Builds twice in one store (interrupted, then to the end) and once in another (never interrupted), and compares.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let scratch = scratch()?;
+  let scratch = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let store = Store::open(scratch.path().join("store"))?;
 
   // 1. The first run is interrupted in the middle of its fourth unit. In a real program a Ctrl-C handler sets the
@@ -104,15 +104,4 @@ fn build(store: &Store, cancel: &Cancel, interrupt_at: Option<u32>) -> Result<(V
   })?;
 
   Ok((outcomes, index.key()))
-}
-
-/// A temporary directory under the workspace's `res/tmp`, removed when dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

@@ -12,7 +12,7 @@ use super::emit::Special;
 use super::{L2Writer, signed};
 use crate::zuco::dense;
 use crate::zuco::layout::{ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, NONE, SegmentKind, Source, segment};
-use crate::zuco::placement::{Bits, Placement, place};
+use crate::zuco::placement::{Bits, Placement, RowIndex, place_indexed};
 
 /// One sample matrix's values, time-major, in the file's [`Precision`].
 pub(super) enum Samples {
@@ -30,20 +30,22 @@ impl Samples {
       Self::Double(v) => v.len(),
     }
   }
+}
 
-  /// The values, when they are `single`.
-  fn single(&self) -> Option<&[f32]> {
-    match self {
-      Self::Single(v) => Some(v),
-      Self::Double(_) => None,
-    }
-  }
+/// A sentence buffer's [`RowIndex`], of the buffer's precision.
+enum Rows {
+  /// The index of `single` values.
+  Single(RowIndex<f32>),
+  /// The index of `double` values.
+  Double(RowIndex<f64>),
+}
 
-  /// The values, when they are `double`.
-  fn double(&self) -> Option<&[f64]> {
-    match self {
-      Self::Double(v) => Some(v),
-      Self::Single(_) => None,
+impl Rows {
+  /// Indexes `data`, rows of [`EEG_CHANNELS`] values.
+  fn of(data: &Samples) -> Self {
+    match data {
+      Samples::Single(v) => Self::Single(RowIndex::of(v, EEG_CHANNELS)),
+      Samples::Double(v) => Self::Double(RowIndex::of(v, EEG_CHANNELS)),
     }
   }
 }
@@ -54,17 +56,13 @@ fn of_sentence(buffer: Option<&Buffer>, wanted: Option<u32>) -> Option<&Buffer> 
 }
 
 /// Where `segment` lies in `buffers` (own, next, previous), each read through `values`, which gives a buffer's samples
-/// when they are of the segment's type.
+/// and their index when they are of the segment's type.
 fn placed<T: Bits>(
   segment: &[T],
   buffers: [Option<&Buffer>; 3],
-  values: impl Fn(&Samples) -> Option<&[T]>,
+  values: impl Fn(&Buffer) -> Option<(&[T], &RowIndex<T>)>,
 ) -> Placement {
-  place(
-    segment,
-    &buffers.map(|buffer| buffer.and_then(|b| values(&b.data))),
-    EEG_CHANNELS,
-  )
+  place_indexed(segment, &buffers.map(|buffer| buffer.and_then(&values)), EEG_CHANNELS)
 }
 
 /// A sample column being written, in the file's [`Precision`].
@@ -115,6 +113,38 @@ pub(super) struct Buffer {
   start: u64,
   /// Its samples, time-major (105 per row).
   pub(super) data: Samples,
+  /// Its rows' first values, built once: every segment of three sentences is searched in this buffer.
+  rows: Rows,
+}
+
+impl Buffer {
+  /// Sentence `sentence`'s buffer of `data`, its first row at `start` in `samples/eeg.npy`, indexed.
+  fn new(sentence: u32, start: u64, data: Samples) -> Self {
+    let rows = Rows::of(&data);
+
+    Self {
+      sentence,
+      start,
+      data,
+      rows,
+    }
+  }
+
+  /// The samples and their index, when they are `single`.
+  fn single(&self) -> Option<(&[f32], &RowIndex<f32>)> {
+    match (&self.data, &self.rows) {
+      (Samples::Single(v), Rows::Single(rows)) => Some((v, rows)),
+      _ => None,
+    }
+  }
+
+  /// The samples and their index, when they are `double`.
+  fn double(&self) -> Option<(&[f64], &RowIndex<f64>)> {
+    match (&self.data, &self.rows) {
+      (Samples::Double(v), Rows::Double(rows)) => Some((v, rows)),
+      _ => None,
+    }
+  }
 }
 
 /// A segment of the current or previous sentence waiting for the next sentence's buffer.
@@ -161,11 +191,7 @@ impl L2Writer {
       Special::Sentence => {
         self.eeg.write(&data)?;
 
-        self.current = Some(Buffer {
-          sentence,
-          start: self.eeg_rows,
-          data,
-        });
+        self.current = Some(Buffer::new(sentence, self.eeg_rows, data));
 
         self.eeg_rows += rows;
 
@@ -269,14 +295,14 @@ impl L2Writer {
       of_sentence(before, index.checked_sub(1)),
     ];
 
-    // One segment at a time: a search compares one value per buffer row, too little to pay for a hand-off to another
-    // thread.
+    // One segment at a time: a search walks one word per buffer row through its index, too little to pay for a
+    // hand-off to another thread.
     for Pending { row, data } in waiting {
       let rows = data.len() / EEG_CHANNELS;
 
       let placement = match &data {
-        Samples::Single(segment) => placed(segment, buffers, Samples::single),
-        Samples::Double(segment) => placed(segment, buffers, Samples::double),
+        Samples::Single(segment) => placed(segment, buffers, Buffer::single),
+        Samples::Double(segment) => placed(segment, buffers, Buffer::double),
       };
 
       let (found, start, rows_in) = match placement {

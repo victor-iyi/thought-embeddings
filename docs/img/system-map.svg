@@ -1,0 +1,345 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450" role="img" aria-labelledby="system-map-title system-map-desc">
+  <title id="system-map-title">The system on one page: from source files to a score, every step filed in the store</title>
+  <desc id="system-map-desc">An animated loop of twelve seconds. Six stations stand in a row: source files, ingest, THE-IR, views, training and Verdict. Each carries a tag naming the page that explains it: data for the first three, evaluation for views and Verdict, training for training. A pulse moves from station to station. The source sheet shows two scrolling brain traces. Ingest turns a gear once, with a badge saying each byte is read once. THE-IR draws four channel traces with three event markers. Views cuts them into three epoch windows. Training lights a vector of five cells. Verdict swings a needle from the grey floor zone into the green zone above it. An arc from views to Verdict carries the brain-free floors. A dashed planned decoder hangs below training. As each station finishes, a dot drops into its drawer of the store below and a hash chip appears there; the store explains that every result is filed under a hash of what made it, so asking twice computes once. In a still frame every chip is filed and the needle stands above the floor.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .crate { font-size: 10.5px; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .planned { fill: none; stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.4; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .floor-zone { fill: none; stroke: #d1d9e0; stroke-width: 5; }
+    .above-zone { fill: none; stroke: #4ac26b; stroke-width: 5; }
+    .floor-tick { stroke: #bc4c00; stroke-width: 2; }
+    .needle { stroke: #1f2328; stroke-width: 2.2; stroke-linecap: round; }
+    .pivot { fill: #1f2328; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.data { stroke: #0969da; }
+    .glow.eval { stroke: #1a7f37; }
+    .glow.train { stroke: #bf8700; }
+    .pulse { fill: #0969da; opacity: 0; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .floors { fill: none; stroke: #1a7f37; stroke-width: 1.5; stroke-dasharray: 3 5; }
+    .label-bg { fill: #ffffff; }
+    .on-accent { fill: #ffffff; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire, .planned { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .data-line { stroke: #4493f8; }
+      .data-fill, .pulse { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-fill { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .floor-zone { stroke: #3d444d; }
+      .above-zone { stroke: #2ea043; }
+      .floor-tick { stroke: #db6d28; }
+      .needle { stroke: #f0f6fc; }
+      .pivot { fill: #f0f6fc; }
+      .glow.data { stroke: #4493f8; }
+      .glow.eval { stroke: #3fb950; }
+      .glow.train { stroke: #d29922; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .floors { stroke: #3fb950; }
+      .label-bg { fill: #0d1117; }
+      .on-accent { fill: #0d1117; }
+    }
+
+    /* One loop of 12 s. Station i is busy from i x 1.6 s for 1.6 s; 80% to 92% holds the full store; then it empties. */
+    .glow, .pulse, .fall { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .glow { animation-name: glow; }
+    .pulse { animation-name: hop; }
+    .fall { animation-name: fall; opacity: 0; }
+    .s0 { animation-delay: 0s; }
+    .s1 { animation-delay: -10.4s; }
+    .s2 { animation-delay: -8.8s; }
+    .s3 { animation-delay: -7.2s; }
+    .s4 { animation-delay: -5.6s; }
+    .s5 { animation-delay: -4s; }
+
+    @keyframes glow { 0% { opacity: 0; } 2% { opacity: 1; } 12% { opacity: 1; } 15% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes hop {
+      0%, 9% { opacity: 0; transform: translateX(0); }
+      10% { opacity: 1; transform: translateX(0); }
+      13% { opacity: 1; transform: translateX(30px); }
+      14% { opacity: 0; transform: translateX(30px); }
+      15%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes fall {
+      0%, 7% { opacity: 0; transform: translateY(0); }
+      8% { opacity: 1; transform: translateY(0); }
+      11% { opacity: 1; transform: translateY(100px); }
+      12% { opacity: 0; transform: translateY(100px); }
+      13%, 100% { opacity: 0; transform: translateY(0); }
+    }
+
+    /* Each chip lands at its station's start + 11% and stays until the store empties at 92-97%. */
+    .chip-in { animation: 12s linear infinite; }
+    .c0 { animation-name: c0; } .c1 { animation-name: c1; } .c2 { animation-name: c2; }
+    .c3 { animation-name: c3; } .c4 { animation-name: c4; } .c5 { animation-name: c5; }
+    @keyframes c0 { 0%, 10% { opacity: 0; } 11.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes c1 { 0%, 23.3% { opacity: 0; } 24.8%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes c2 { 0%, 36.7% { opacity: 0; } 38.2%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes c3 { 0%, 50% { opacity: 0; } 51.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes c4 { 0%, 63.3% { opacity: 0; } 64.8%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes c5 { 0%, 76.7% { opacity: 0; } 78.2%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+
+    /* The micro-motion inside each station, timed to its slot. */
+    /* seamless: scroll moves one wave period, 18 px, so the end frame is the start frame. */
+    .scroll { animation: scroll 2s linear infinite; }
+    @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(-18px); } }
+
+    .gear { transform-box: fill-box; transform-origin: center; animation: gear 12s ease-in-out infinite; }
+    /* seamless: gear turns 135 degrees, three teeth of eight, so the jump back to 0 is invisible. */
+    @keyframes gear { 0%, 13.3% { transform: rotate(0deg); } 26.7%, 100% { transform: rotate(135deg); } }
+
+    .trace { stroke-dasharray: 100 100; animation: draw 12s ease-in-out infinite; }
+    @keyframes draw {
+      0%, 27% { stroke-dashoffset: 100; opacity: 1; }
+      36%, 92% { stroke-dashoffset: 0; opacity: 1; }
+      96% { stroke-dashoffset: 0; opacity: 0; }
+      97% { stroke-dashoffset: 100; opacity: 0; }
+      100% { stroke-dashoffset: 100; opacity: 1; }
+    }
+
+    .epoch { animation: epoch 12s ease-out infinite; }
+    .e0 { animation-delay: -0.72s; } .e1 { animation-delay: -0.36s; } .e2 { animation-delay: 0s; }
+    @keyframes epoch { 0%, 46% { opacity: 0; } 47.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+
+    .cell { animation: cell 12s ease-out infinite; }
+    .k0 { animation-delay: -0.96s; } .k1 { animation-delay: -0.72s; } .k2 { animation-delay: -0.48s; }
+    .k3 { animation-delay: -0.24s; } .k4 { animation-delay: 0s; }
+    @keyframes cell { 0%, 63% { fill-opacity: 0.18; } 64.5%, 92% { fill-opacity: 1; } 97%, 100% { fill-opacity: 0.18; } }
+
+    .swing { transform-origin: 848px 124px; animation: swing 12s ease-in-out infinite; }
+    @keyframes swing { 0%, 68% { transform: rotate(-99deg); } 76%, 92% { transform: rotate(0deg); } 98%, 100% { transform: rotate(-99deg); } }
+
+    /* seamless: flow moves one dash pattern, 3 + 5 px. */
+    .flow { animation: flow 1s linear infinite; }
+    @keyframes flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -8; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="system-map-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <clipPath id="system-map-sheet">
+      <rect x="66" y="94" width="34" height="40" rx="2"/>
+    </clipPath>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="449" rx="14"/>
+  <text class="cap sans" x="30" y="32">FROM SOURCE FILES TO A SCORE</text>
+
+  <!-- the floors: brain-free scores made from the views, compared with the model's score in Verdict -->
+  <path class="floors flow" d="M560 70 C560 40 832 40 832 70" marker-end="url(#system-map-arrow)"/>
+  <rect class="label-bg" x="640" y="38" width="112" height="16" rx="4"/>
+  <text class="sub sans small" x="696" y="50" text-anchor="middle">floors: no brain</text>
+
+  <!-- the wires between stations, each with a pulse that hops along it -->
+  <line class="wire" x1="146" y1="110" x2="180" y2="110" marker-end="url(#system-map-arrow)"/>
+  <line class="wire" x1="298" y1="110" x2="332" y2="110" marker-end="url(#system-map-arrow)"/>
+  <line class="wire" x1="450" y1="110" x2="484" y2="110" marker-end="url(#system-map-arrow)"/>
+  <line class="wire" x1="602" y1="110" x2="636" y2="110" marker-end="url(#system-map-arrow)"/>
+  <line class="wire" x1="754" y1="110" x2="788" y2="110" marker-end="url(#system-map-arrow)"/>
+  <circle class="pulse s0" cx="149" cy="110" r="3.5"/>
+  <circle class="pulse s1" cx="301" cy="110" r="3.5"/>
+  <circle class="pulse s2" cx="453" cy="110" r="3.5"/>
+  <circle class="pulse s3" cx="605" cy="110" r="3.5"/>
+  <circle class="pulse s4" cx="757" cy="110" r="3.5"/>
+
+  <!-- 1. source files: a sheet of raw recording, its traces scrolling -->
+  <rect class="card" x="30" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow data s0" x="30" y="70" width="116" height="140" rx="12"/>
+  <rect class="sheet" x="72" y="88" width="34" height="40" rx="3"/>
+  <rect class="sheet" x="66" y="94" width="34" height="40" rx="3"/>
+  <g clip-path="url(#system-map-sheet)">
+    <g class="scroll">
+      <path class="data-line" d="M66 106 c4.5 -6 4.5 -6 9 0 s4.5 6 9 0 s4.5 -6 9 0 s4.5 6 9 0 s4.5 -6 9 0 s4.5 6 9 0"/>
+      <path class="data-line" d="M66 121 c4.5 5 4.5 5 9 0 s4.5 -7 9 0 s4.5 5 9 0 s4.5 -7 9 0 s4.5 5 9 0 s4.5 -7 9 0"/>
+    </g>
+  </g>
+  <text class="ink sans name" x="88" y="160" text-anchor="middle">Source files</text>
+  <text class="sub mono crate" x="88" y="177" text-anchor="middle">res/data/&lt;id&gt;</text>
+  <rect class="data-tint" x="64" y="187" width="48" height="15" rx="7.5"/>
+  <text class="data-tag mono tag" x="88" y="198" text-anchor="middle">data.md</text>
+
+  <!-- 2. ingest: parse once -->
+  <rect class="card" x="182" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow data s1" x="182" y="70" width="116" height="140" rx="12"/>
+  <g transform="translate(236 111) scale(1.35)">
+    <path class="data-tint gear" d="M11.2 -2.5 L14.9 -1.9 L14.9 1.9 L11.2 2.5 L9.7 6.2 L11.9 9.1 L9.1 11.9 L6.2 9.7 L2.5 11.2 L1.9 14.9 L-1.9 14.9 L-2.5 11.2 L-6.2 9.7 L-9.1 11.9 L-11.9 9.1 L-9.7 6.2 L-11.2 2.5 L-14.9 1.9 L-14.9 -1.9 L-11.2 -2.5 L-9.7 -6.2 L-11.9 -9.1 L-9.1 -11.9 L-6.2 -9.7 L-2.5 -11.2 L-1.9 -14.9 L1.9 -14.9 L2.5 -11.2 L6.2 -9.7 L9.1 -11.9 L11.9 -9.1 L9.7 -6.2 Z"/>
+    <circle class="sheet" cx="0" cy="0" r="4.5"/>
+  </g>
+  <circle class="data-fill" cx="268" cy="90" r="11"/>
+  <text class="on-accent mono tag" x="268" y="94" text-anchor="middle">1×</text>
+  <text class="ink sans name" x="240" y="160" text-anchor="middle">Ingest</text>
+  <text class="sub mono crate" x="240" y="177" text-anchor="middle">read once, lower</text>
+  <rect class="data-tint" x="216" y="187" width="48" height="15" rx="7.5"/>
+  <text class="data-tag mono tag" x="240" y="198" text-anchor="middle">data.md</text>
+
+  <!-- 3. THE-IR: channels in rows, events marked on one clock -->
+  <rect class="card" x="334" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow data s2" x="334" y="70" width="116" height="140" rx="12"/>
+  <line class="faint-line" x1="378" y1="88" x2="378" y2="132"/>
+  <line class="faint-line" x1="396" y1="88" x2="396" y2="132"/>
+  <line class="faint-line" x1="414" y1="88" x2="414" y2="132"/>
+  <path class="data-fill" d="M374.5 86 h7 l-3.5 5 Z"/>
+  <path class="data-fill" d="M392.5 86 h7 l-3.5 5 Z"/>
+  <path class="data-fill" d="M410.5 86 h7 l-3.5 5 Z"/>
+  <path class="data-line trace" pathLength="100" d="M362 97 l5 -3 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 3"/>
+  <path class="data-line trace" pathLength="100" d="M362 107 l5 3 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -3"/>
+  <path class="data-line trace" pathLength="100" d="M362 117 l5 -2 l5 5 l5 -6 l5 6 l5 -5 l5 5 l5 -6 l5 6 l5 -5 l5 5 l5 -6 l5 3"/>
+  <path class="data-line trace" pathLength="100" d="M362 127 l5 3 l5 -6 l5 5 l5 -5 l5 6 l5 -6 l5 5 l5 -5 l5 6 l5 -6 l5 5 l5 -2"/>
+  <text class="ink sans name" x="392" y="160" text-anchor="middle">THE-IR</text>
+  <text class="sub mono crate" x="392" y="177" text-anchor="middle">any dataset</text>
+  <rect class="data-tint" x="368" y="187" width="48" height="15" rx="7.5"/>
+  <text class="data-tag mono tag" x="392" y="198" text-anchor="middle">data.md</text>
+
+  <!-- 4. views: the same rows cut into epochs -->
+  <rect class="card" x="486" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow eval s3" x="486" y="70" width="116" height="140" rx="12"/>
+  <path class="faint-line" d="M514 97 l5 -3 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 6 l5 -6 l5 3"/>
+  <path class="faint-line" d="M514 107 l5 3 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -5 l5 5 l5 -3"/>
+  <path class="faint-line" d="M514 117 l5 -2 l5 5 l5 -6 l5 6 l5 -5 l5 5 l5 -6 l5 6 l5 -5 l5 5 l5 -6 l5 3"/>
+  <path class="faint-line" d="M514 127 l5 3 l5 -6 l5 5 l5 -5 l5 6 l5 -6 l5 5 l5 -5 l5 6 l5 -6 l5 5 l5 -2"/>
+  <rect class="eval-tint epoch e0" x="513" y="88" width="18" height="44" rx="3" fill-opacity="0.75"/>
+  <rect class="eval-tint epoch e1" x="535" y="88" width="18" height="44" rx="3" fill-opacity="0.75"/>
+  <rect class="eval-tint epoch e2" x="557" y="88" width="18" height="44" rx="3" fill-opacity="0.75"/>
+  <text class="ink sans name" x="544" y="160" text-anchor="middle">Views</text>
+  <text class="sub mono crate" x="544" y="177" text-anchor="middle">epochs, splits</text>
+  <rect class="eval-tint" x="502" y="187" width="84" height="15" rx="7.5"/>
+  <text class="eval-tag mono tag" x="544" y="198" text-anchor="middle">evaluation.md</text>
+
+  <!-- 5. training: an encoder squeezes an epoch into one vector -->
+  <rect class="card" x="638" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow train s4" x="638" y="70" width="116" height="140" rx="12"/>
+  <path class="train-tint" d="M662 88 L692 98 L692 122 L662 132 Z"/>
+  <line class="wire" x1="694" y1="110" x2="708" y2="110" marker-end="url(#system-map-arrow)"/>
+  <rect class="train-fill cell k0" x="713" y="91" width="9" height="6.5" rx="1.5"/>
+  <rect class="train-fill cell k1" x="713" y="99" width="9" height="6.5" rx="1.5"/>
+  <rect class="train-fill cell k2" x="713" y="107" width="9" height="6.5" rx="1.5"/>
+  <rect class="train-fill cell k3" x="713" y="115" width="9" height="6.5" rx="1.5"/>
+  <rect class="train-fill cell k4" x="713" y="123" width="9" height="6.5" rx="1.5"/>
+  <text class="ink sans name" x="696" y="160" text-anchor="middle">Training</text>
+  <text class="sub mono crate" x="696" y="177" text-anchor="middle">brain -&gt; vector</text>
+  <rect class="train-tint" x="660" y="187" width="72" height="15" rx="7.5"/>
+  <text class="train-tag mono tag" x="696" y="198" text-anchor="middle">training.md</text>
+
+  <!-- 6. Verdict: a score counts only above its floor -->
+  <rect class="card" x="790" y="70" width="116" height="140" rx="12"/>
+  <rect class="glow eval s5" x="790" y="70" width="116" height="140" rx="12"/>
+  <path class="floor-zone" d="M822 124 A26 26 0 0 1 843.9 98.3"/>
+  <path class="above-zone" d="M843.9 98.3 A26 26 0 0 1 874 124"/>
+  <line class="floor-tick" x1="844.9" y1="104.2" x2="843" y2="92.4"/>
+  <line class="needle swing" x1="848" y1="124" x2="863.6" y2="108.4"/>
+  <circle class="pivot" cx="848" cy="124" r="3"/>
+  <text class="ink sans name" x="848" y="160" text-anchor="middle">Verdict</text>
+  <text class="sub mono crate" x="848" y="177" text-anchor="middle">score vs floor</text>
+  <rect class="eval-tint" x="806" y="187" width="84" height="15" rx="7.5"/>
+  <text class="eval-tag mono tag" x="848" y="198" text-anchor="middle">evaluation.md</text>
+
+  <!-- the planned decoder -->
+  <path class="planned" d="M740 210 L740 228" marker-end="url(#system-map-arrow)"/>
+  <rect class="planned" x="700" y="232" width="144" height="50" rx="10"/>
+  <text class="ink sans name" x="772" y="253" text-anchor="middle">Decoder</text>
+  <text class="sub sans small" x="772" y="271" text-anchor="middle">planned: vector -&gt; words</text>
+
+  <!-- each station drops its result into its drawer of the store -->
+  <line class="faint-line" x1="88" y1="210" x2="88" y2="318" stroke-dasharray="2 4"/>
+  <line class="faint-line" x1="240" y1="210" x2="240" y2="318" stroke-dasharray="2 4"/>
+  <line class="faint-line" x1="392" y1="210" x2="392" y2="318" stroke-dasharray="2 4"/>
+  <line class="faint-line" x1="544" y1="210" x2="544" y2="318" stroke-dasharray="2 4"/>
+  <line class="faint-line" x1="696" y1="210" x2="696" y2="318" stroke-dasharray="2 4"/>
+  <line class="faint-line" x1="848" y1="210" x2="848" y2="318" stroke-dasharray="2 4"/>
+  <circle class="pulse fall s0" cx="88" cy="214" r="3.5"/>
+  <circle class="pulse fall s1" cx="240" cy="214" r="3.5"/>
+  <circle class="pulse fall s2" cx="392" cy="214" r="3.5"/>
+  <circle class="pulse fall s3" cx="544" cy="214" r="3.5"/>
+  <circle class="pulse fall s4" cx="696" cy="214" r="3.5"/>
+  <circle class="pulse fall s5" cx="848" cy="214" r="3.5"/>
+
+  <text class="cap sans" x="30" y="304">THE STORE</text>
+  <text class="sub mono crate" x="110" y="304">the-store</text>
+  <rect class="cabinet" x="22" y="312" width="892" height="62" rx="10"/>
+  <g class="mono crate">
+    <rect class="drawer" x="30" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c0" x="56" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c0" x="88" y="341" text-anchor="middle">7a1e…</text>
+    <line class="handle" x1="78" y1="358" x2="98" y2="358"/>
+
+    <rect class="drawer" x="182" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c1" x="208" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c1" x="240" y="341" text-anchor="middle">c40b…</text>
+    <line class="handle" x1="230" y1="358" x2="250" y2="358"/>
+
+    <rect class="drawer" x="334" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c2" x="360" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c2" x="392" y="341" text-anchor="middle">19fd…</text>
+    <line class="handle" x1="382" y1="358" x2="402" y2="358"/>
+
+    <rect class="drawer" x="486" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c3" x="512" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c3" x="544" y="341" text-anchor="middle">e852…</text>
+    <line class="handle" x1="534" y1="358" x2="554" y2="358"/>
+
+    <rect class="drawer" x="638" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c4" x="664" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c4" x="696" y="341" text-anchor="middle">3b6a…</text>
+    <line class="handle" x1="686" y1="358" x2="706" y2="358"/>
+
+    <rect class="drawer" x="790" y="320" width="116" height="46" rx="6"/>
+    <rect class="chip chip-in c5" x="816" y="328" width="64" height="18" rx="4"/>
+    <text class="ink chip-in c5" x="848" y="341" text-anchor="middle">a0c7…</text>
+    <line class="handle" x1="838" y1="358" x2="858" y2="358"/>
+  </g>
+
+  <text class="ink sans small" x="30" y="400">Every result is filed under its key: a hash of the code, the settings and the inputs that made it.</text>
+  <text class="sub sans small" x="30" y="418">Ask for it twice and it is computed once. How keys work is on the architecture page; for source files the store keeps their fingerprints.</text>
+</svg>

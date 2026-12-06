@@ -6,7 +6,7 @@ mod common;
 
 use common::{double, layouts, text};
 use the_adapter::mat::testing::{WriteOptions, write_mat};
-use the_adapter::mat::{Cell, Data, Dims, PathStats, Struct, Value};
+use the_adapter::mat::{ArrayClass, Cell, Data, Dims, NumericClass, PathStats, Struct, Value};
 use the_adapter::{IngestError, Probe, VariableProbe, probe, probe_with};
 use the_store::Cancel;
 
@@ -87,8 +87,8 @@ fn a_probe_records_every_pattern_with_its_counts_in_every_layout() {
     let sentences = &variables[0];
 
     assert_eq!(
-      (sentences.name.as_str(), sentences.class.as_str()),
-      ("sentenceData", "struct")
+      (sentences.name.as_str(), sentences.class),
+      ("sentenceData", Some(ArrayClass::Struct))
     );
 
     assert_eq!(sentences.dims, "1x2");
@@ -127,8 +127,8 @@ fn a_probe_records_every_pattern_with_its_counts_in_every_layout() {
     let version = &variables[1];
 
     assert_eq!(
-      (version.name.as_str(), version.class.as_str(), version.dims.as_str()),
-      ("version", "double", "1x1")
+      (version.name.as_str(), version.class, version.dims.as_str()),
+      ("version", Some(ArrayClass::Numeric(NumericClass::Double)), "1x1")
     );
 
     assert_eq!(version.paths.len(), 1);
@@ -173,8 +173,13 @@ fn a_zero_byte_top_level_variable_is_probed_as_empty() {
   let variable = &probe(&path).unwrap().variables[0];
 
   assert_eq!(
-    (variable.name.as_str(), variable.class.as_str(), variable.dims.as_str()),
-    ("", "empty", "0x0")
+    (variable.name.as_str(), variable.class, variable.dims.as_str()),
+    ("", None, "0x0")
+  );
+  assert_eq!(
+    serde_json::to_value(variable).unwrap()["class"],
+    "empty",
+    "JSON names a zero-byte `[]` `empty`"
   );
 
   assert_eq!(variable.paths[0].empty, 1);

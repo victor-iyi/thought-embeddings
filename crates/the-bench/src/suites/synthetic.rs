@@ -16,8 +16,40 @@ pub(crate) const ADAPTER: &str = "the-bench";
 /// The version of that adapter.
 pub(crate) const ADAPTER_VERSION: u32 = 1;
 
-/// A cap of `channels` electrodes, each with a position.
+/// The radius of the cap, in metres: a head's upper half.
+const CAP_RADIUS: f64 = 0.09;
+
+/// Positions of `count` electrodes on the upper half of a sphere of radius [`CAP_RADIUS`], each its own point: a
+/// golden-angle spiral from just off the pole down to just above the equator.
+fn spiral(count: usize) -> Vec<[f64; 3]> {
+  let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+
+  // Counts are far below 2^52, where every integer is exact in f64.
+  #[expect(clippy::cast_precision_loss, reason = "a cap has a few hundred electrodes at most")]
+  let total = count as f64;
+
+  (0..count)
+    .map(|channel| {
+      #[expect(clippy::cast_precision_loss, reason = "a cap has a few hundred electrodes at most")]
+      let at = channel as f64;
+
+      // The height falls from the pole to the equator, never reaching either.
+      let height = 1.0 - (at + 0.5) / total;
+      let ring = (1.0 - height * height).sqrt();
+
+      [
+        CAP_RADIUS * ring * (golden * at).cos(),
+        CAP_RADIUS * ring * (golden * at).sin(),
+        CAP_RADIUS * height,
+      ]
+    })
+    .collect()
+}
+
+/// A cap of `channels` electrodes, each at a point of its own on the upper half of a 9 cm sphere.
 pub(crate) fn cap(channels: usize) -> Montage {
+  let positions = spiral(channels);
+
   Montage {
     name: format!("{channels}-channel benchmark cap"),
     frame: Some(Frame::HeadMetres),
@@ -25,11 +57,12 @@ pub(crate) fn cap(channels: usize) -> Montage {
     positions_source: "made up for the benchmark".to_owned(),
     reference: Some("average".to_owned()),
     channels: (0..channels)
-      .map(|channel| Channel {
+      .zip(positions)
+      .map(|(channel, position)| Channel {
         name: format!("E{channel}"),
         kind: ChannelKind::Eeg,
         unit: Unit::Microvolt,
-        position: Some([0.0, 0.0, 0.09]),
+        position: Some(position),
         orientation: None,
         status: ChannelStatus::Good,
       })
@@ -38,9 +71,9 @@ pub(crate) fn cap(channels: usize) -> Montage {
 }
 
 /// The card of the synthetic dataset `id`, which a reader sees as `name`.
-pub(crate) fn card(id: &str, name: &str) -> DatasetCard {
+pub(crate) fn card(id: the::ir::DatasetId, name: &str) -> DatasetCard {
   DatasetCard {
-    id: id.to_owned(),
+    id,
     name: name.to_owned(),
     version: "1".to_owned(),
     modality: Modality::Eeg,
@@ -100,6 +133,35 @@ mod tests {
   }
 
   #[test]
+  fn every_electrode_has_a_point_of_its_own_on_the_upper_half_of_a_nine_centimetre_sphere() {
+    let cap = cap(105);
+    let points: Vec<[f64; 3]> = cap.channels.iter().filter_map(|channel| channel.position).collect();
+
+    assert_eq!(points.len(), 105);
+
+    for (index, point) in points.iter().enumerate() {
+      let radius = point.iter().map(|value| value * value).sum::<f64>().sqrt();
+
+      assert!(
+        (radius - CAP_RADIUS).abs() < 1e-12,
+        "electrode {index} is {radius} m from the centre"
+      );
+      assert!(point[2] > 0.0, "electrode {index} is on the upper half");
+
+      for (other, second) in points.iter().enumerate().skip(index + 1) {
+        let apart = point
+          .iter()
+          .zip(second)
+          .map(|(a, b)| (a - b) * (a - b))
+          .sum::<f64>()
+          .sqrt();
+
+        assert!(apart > 1e-4, "electrodes {index} and {other} are {apart} m apart");
+      }
+    }
+  }
+
+  #[test]
   fn subjects_are_named_with_two_digits_so_they_sort_in_order() {
     assert_eq!(
       (subject_name(0), subject_name(7), subject_name(12)),
@@ -109,7 +171,7 @@ mod tests {
 
   #[test]
   fn a_card_carries_the_id_and_the_name_it_was_given() {
-    let card = card("bench-demo", "Demo recordings");
+    let card = card(the::ir::DatasetId::from_static("bench-demo"), "Demo recordings");
 
     assert_eq!(card.id, "bench-demo");
     assert_eq!(card.name, "Demo recordings");

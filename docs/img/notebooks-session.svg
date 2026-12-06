@@ -1,0 +1,235 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="notebooks-session-title notebooks-session-desc">
+  <title id="notebooks-session-title">One Python notebook, two kernels: host cells stay on the host, and its bridge sends the rest to the Python child</title>
+  <desc id="notebooks-session-desc">An animated loop of ten seconds. On the left, a notebook with five cells, each striped by the kernel that runs it: the bootstrap cell, the_colab.setup, a figures.forest cell, a %%bash cell and the_colab.end. In the middle, the host kernel, python3, which holds the bridge. On the right, the Python child, Python 3.14 with the package installed. One cell at a time, a dot leaves the cell: a host cell's dot goes to the host and back; the plain cell's dot goes on through the bridge, which adds %%the, to the child and back. The kernel's gear turns while it works, and the cell's output appears under it. In a still frame every cell has run and shows its output.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .code { font-size: 11px; }
+    .small { font-size: 10.5px; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .ghost { fill: #d1d9e0; }
+    .dot { fill: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .ring { fill: none; stroke: #8c959f; stroke-width: 1.2; }
+
+    .host-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .host-tag { fill: #9a6700; }
+    .host-fill { fill: #bf8700; }
+    .child-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .child-tag { fill: #0969da; }
+    .child-fill { fill: #0969da; }
+    .child-line { fill: none; stroke: #0969da; stroke-width: 1.8; }
+    .floor-tick { stroke: #bc4c00; stroke-width: 2; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.host { stroke: #bf8700; }
+    .glow.child { stroke: #0969da; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .ghost { fill: #3d444d; }
+      .dot { fill: #3d444d; }
+      .wire { stroke: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .ring { stroke: #656c76; }
+      .host-tint { fill: #272115; stroke: #9e6a03; }
+      .host-tag { fill: #d29922; }
+      .host-fill { fill: #d29922; }
+      .child-tint { fill: #121d2f; stroke: #1f6feb; }
+      .child-tag { fill: #4493f8; }
+      .child-fill { fill: #4493f8; }
+      .child-line { stroke: #4493f8; }
+      .floor-tick { stroke: #db6d28; }
+      .glow.host { stroke: #d29922; }
+      .glow.child { stroke: #4493f8; }
+    }
+
+    /* One loop of 10 s. Cell k runs from k x 1.7 s for 1.7 s; 85% to 93% holds every output; then the group fades. */
+    .glow, .token { animation-duration: 10s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .glow { animation-name: glow; }
+    .token { opacity: 0; }
+    .token.near { animation-name: near; }
+    .token.far { animation-name: far; }
+    .s0 { animation-delay: 0s; }
+    .s1 { animation-delay: -8.3s; }
+    .s2 { animation-delay: -6.6s; }
+    .s3 { animation-delay: -4.9s; }
+    .s4 { animation-delay: -3.2s; }
+
+    @keyframes glow { 0% { opacity: 0; } 1% { opacity: 1; } 15% { opacity: 1; } 16.5% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes near {
+      0% { opacity: 0; transform: translateX(0); }
+      0.5% { opacity: 1; transform: translateX(0); }
+      4%, 9% { opacity: 1; transform: translateX(52px); }
+      13% { opacity: 1; transform: translateX(0); }
+      14%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes far {
+      0% { opacity: 0; transform: translateX(0); }
+      0.5% { opacity: 1; transform: translateX(0); }
+      4%, 9% { opacity: 1; transform: translateX(324px); }
+      13% { opacity: 1; transform: translateX(0); }
+      14%, 100% { opacity: 0; transform: translateX(0); }
+    }
+
+    /* Each output and its done mark appear when the cell ends; the whole group fades out together. */
+    .out { animation: 10s linear infinite; }
+    .o0 { animation-name: o0; } .o1 { animation-name: o1; } .o2 { animation-name: o2; }
+    .o3 { animation-name: o3; } .o4 { animation-name: o4; }
+    @keyframes o0 { 0%, 13.5% { opacity: 0; } 14.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o1 { 0%, 30.5% { opacity: 0; } 31.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o2 { 0%, 47.5% { opacity: 0; } 48.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o3 { 0%, 64.5% { opacity: 0; } 65.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    @keyframes o4 { 0%, 81.5% { opacity: 0; } 82.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .outputs { animation: outputs 10s ease-in-out infinite; }
+    @keyframes outputs { 0%, 93% { opacity: 1; } 97%, 99.5% { opacity: 0; } 100% { opacity: 1; } }
+
+    /* A kernel's gear turns one tooth while a cell's dot waits at it. */
+    .gear { transform-box: fill-box; transform-origin: center; animation: 10s ease-in-out infinite; }
+    .gear.host-gear { animation-name: host-gear; }
+    .gear.child-gear { animation-name: child-gear; }
+    /* seamless: host-gear turns four teeth of eight, 180 degrees, so the jump back to 0 is invisible. */
+    @keyframes host-gear {
+      0%, 4% { transform: rotate(0deg); } 9%, 21% { transform: rotate(45deg); } 26%, 55% { transform: rotate(90deg); }
+      60%, 72% { transform: rotate(135deg); } 77%, 100% { transform: rotate(180deg); }
+    }
+    /* seamless: child-gear turns one tooth of eight, 45 degrees, so the jump back to 0 is invisible. */
+    @keyframes child-gear { 0%, 38% { transform: rotate(0deg); } 43%, 100% { transform: rotate(45deg); } }
+
+    .pass { animation: pass 10s ease-in-out infinite; }
+    @keyframes pass { 0%, 34% { opacity: 0; } 35%, 47% { opacity: 1; } 48%, 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+  <text class="cap sans" x="30" y="32">A PYTHON NOTEBOOK SESSION</text>
+
+  <!-- the notebook -->
+  <rect class="card" x="30" y="48" width="422" height="318" rx="10"/>
+  <line class="faint-line" x1="30" y1="76" x2="452" y2="76"/>
+  <circle class="dot" cx="46" cy="62" r="4"/>
+  <circle class="dot" cx="58" cy="62" r="4"/>
+  <circle class="dot" cx="70" cy="62" r="4"/>
+  <text class="ink mono code" x="86" y="66">01_first_run.ipynb</text>
+
+  <!-- five cells, each striped by its kernel; a ring at the left fills when the cell is done -->
+  <g>
+    <rect class="sheet" x="68" y="90" width="374" height="26" rx="5"/>
+    <rect class="host-fill" x="68" y="90" width="5" height="26" rx="2"/>
+    <rect class="glow host s0" x="68" y="90" width="374" height="26" rx="5"/>
+    <text class="sub mono code" x="84" y="107"># the:bootstrap</text>
+    <circle class="ring" cx="50" cy="103" r="6"/>
+
+    <rect class="sheet" x="68" y="144" width="374" height="26" rx="5"/>
+    <rect class="host-fill" x="68" y="144" width="5" height="26" rx="2"/>
+    <rect class="glow host s1" x="68" y="144" width="374" height="26" rx="5"/>
+    <text class="ink mono code" x="84" y="161">the_colab.setup(…)</text>
+    <circle class="ring" cx="50" cy="157" r="6"/>
+
+    <rect class="sheet" x="68" y="198" width="374" height="26" rx="5"/>
+    <rect class="child-fill" x="68" y="198" width="5" height="26" rx="2"/>
+    <rect class="glow child s2" x="68" y="198" width="374" height="26" rx="5"/>
+    <text class="ink mono code" x="84" y="215">figures.forest(…)</text>
+    <circle class="ring" cx="50" cy="211" r="6"/>
+
+    <rect class="sheet" x="68" y="252" width="374" height="26" rx="5"/>
+    <rect class="host-fill" x="68" y="252" width="5" height="26" rx="2"/>
+    <rect class="glow host s3" x="68" y="252" width="374" height="26" rx="5"/>
+    <text class="ink mono code" x="84" y="269">%%bash</text>
+    <circle class="ring" cx="50" cy="265" r="6"/>
+
+    <rect class="sheet" x="68" y="306" width="374" height="26" rx="5"/>
+    <rect class="host-fill" x="68" y="306" width="5" height="26" rx="2"/>
+    <rect class="glow host s4" x="68" y="306" width="374" height="26" rx="5"/>
+    <text class="ink mono code" x="84" y="323">the_colab.end()</text>
+    <circle class="ring" cx="50" cy="319" r="6"/>
+  </g>
+
+  <!-- the outputs and done marks, which fade out as one group at the end of the loop -->
+  <g class="outputs">
+    <g class="out o0">
+      <circle class="host-fill" cx="50" cy="103" r="4"/>
+      <rect class="ghost" x="84" y="123" width="150" height="6" rx="3"/>
+    </g>
+    <g class="out o1">
+      <circle class="host-fill" cx="50" cy="157" r="4"/>
+      <rect class="sheet" x="84" y="175" width="22" height="16" rx="2"/>
+      <rect class="ghost" x="112" y="177" width="120" height="6" rx="3"/>
+      <rect class="ghost" x="112" y="186" width="80" height="5" rx="2.5"/>
+    </g>
+    <g class="out o2">
+      <circle class="child-fill" cx="50" cy="211" r="4"/>
+      <line class="faint-line" x1="84" y1="240" x2="250" y2="240"/>
+      <line class="floor-tick" x1="140" y1="231" x2="140" y2="243"/>
+      <line class="child-line" x1="168" y1="236" x2="216" y2="236"/>
+      <circle class="child-fill" cx="192" cy="236" r="3.5"/>
+    </g>
+    <g class="out o3">
+      <circle class="host-fill" cx="50" cy="265" r="4"/>
+      <rect class="ghost" x="84" y="285" width="34" height="6" rx="3"/>
+      <rect class="ghost" x="124" y="285" width="96" height="6" rx="3"/>
+    </g>
+    <g class="out o4">
+      <circle class="host-fill" cx="50" cy="319" r="4"/>
+      <rect class="ghost" x="84" y="339" width="90" height="6" rx="3"/>
+    </g>
+  </g>
+
+  <!-- each cell's line to the host kernel -->
+  <line class="wire" x1="442" y1="103" x2="500" y2="103"/>
+  <line class="wire" x1="442" y1="157" x2="500" y2="157"/>
+  <line class="wire" x1="442" y1="211" x2="500" y2="211"/>
+  <line class="wire" x1="442" y1="265" x2="500" y2="265"/>
+  <line class="wire" x1="442" y1="319" x2="500" y2="319"/>
+
+  <!-- the host kernel, with the bridge -->
+  <rect class="host-tint" x="500" y="76" width="170" height="268" rx="12"/>
+  <text class="host-tag sans name" x="516" y="102">host kernel</text>
+  <text class="sub mono code" x="516" y="120">python3</text>
+  <rect class="sheet" x="516" y="196" width="138" height="30" rx="6"/>
+  <rect class="glow child pass" x="516" y="196" width="138" height="30" rx="6"/>
+  <text class="ink sans name" x="528" y="216">bridge</text>
+  <text class="child-tag mono code" x="642" y="216" text-anchor="end">%%the</text>
+  <g transform="translate(585 288) scale(1.2)">
+    <path class="sheet gear host-gear" d="M11.2 -2.5 L14.9 -1.9 L14.9 1.9 L11.2 2.5 L9.7 6.2 L11.9 9.1 L9.1 11.9 L6.2 9.7 L2.5 11.2 L1.9 14.9 L-1.9 14.9 L-2.5 11.2 L-6.2 9.7 L-9.1 11.9 L-11.9 9.1 L-9.7 6.2 L-11.2 2.5 L-14.9 1.9 L-14.9 -1.9 L-11.2 -2.5 L-9.7 -6.2 L-11.9 -9.1 L-9.1 -11.9 L-6.2 -9.7 L-2.5 -11.2 L-1.9 -14.9 L1.9 -14.9 L2.5 -11.2 L6.2 -9.7 L9.1 -11.9 L11.9 -9.1 L9.7 -6.2 Z"/>
+    <circle class="host-fill" cx="0" cy="0" r="4"/>
+  </g>
+
+  <!-- the bridge's pipe to the child -->
+  <line class="child-line" x1="654" y1="211" x2="770" y2="211"/>
+
+  <!-- the Python child -->
+  <rect class="child-tint" x="770" y="76" width="160" height="268" rx="12"/>
+  <text class="child-tag sans name" x="786" y="102">Python child</text>
+  <text class="sub mono code" x="786" y="120">Python 3.14 + the</text>
+  <g transform="translate(850 211) scale(1.2)">
+    <path class="sheet gear child-gear" d="M11.2 -2.5 L14.9 -1.9 L14.9 1.9 L11.2 2.5 L9.7 6.2 L11.9 9.1 L9.1 11.9 L6.2 9.7 L2.5 11.2 L1.9 14.9 L-1.9 14.9 L-2.5 11.2 L-6.2 9.7 L-9.1 11.9 L-11.9 9.1 L-9.7 6.2 L-11.2 2.5 L-14.9 1.9 L-14.9 -1.9 L-11.2 -2.5 L-9.7 -6.2 L-11.9 -9.1 L-9.1 -11.9 L-6.2 -9.7 L-2.5 -11.2 L-1.9 -14.9 L1.9 -14.9 L2.5 -11.2 L6.2 -9.7 L9.1 -11.9 L11.9 -9.1 L9.7 -6.2 Z"/>
+    <circle class="child-fill" cx="0" cy="0" r="4"/>
+  </g>
+
+  <!-- the dots that carry each cell to its kernel and back -->
+  <circle class="host-fill token near s0" cx="446" cy="103" r="4"/>
+  <circle class="host-fill token near s1" cx="446" cy="157" r="4"/>
+  <circle class="child-fill token far s2" cx="446" cy="211" r="4"/>
+  <circle class="host-fill token near s3" cx="446" cy="265" r="4"/>
+  <circle class="host-fill token near s4" cx="446" cy="319" r="4"/>
+
+  <text class="sub sans small" x="30" y="388">Host cells stay on python3; every other cell goes through the bridge to the Python 3.14 child.</text>
+</svg>

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Remote, RemoteFile, Source, Unit};
 use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, Event, EventKind, Level, Modality, Montage, Paradigm,
-  Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Montage,
+  Paradigm, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId,
 };
 use the_store::{FileEntry, Producer, producer};
 
@@ -60,13 +60,13 @@ impl Demo {
 }
 
 impl Adapter for Demo {
-  fn id(&self) -> &'static str {
-    Self::ID
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(Self::ID) }
   }
 
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: Self::ID.to_owned(),
+      id: const { DatasetId::from_static(Self::ID) },
       name: "Demo".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -199,10 +199,10 @@ impl Adapter for Demo {
 /// ```
 pub fn lower_text(input: &Lowering<'_>, text: &str, dir: &Path, job: &Job<'_>) -> Result<Vec<FileEntry>, IngestError> {
   let id = RecordingId {
-    dataset: Demo::ID.to_owned(),
-    subject: input.unit.subject.clone(),
+    dataset: const { DatasetId::from_static(Demo::ID) },
+    subject: SubjectId::new(input.unit.subject.clone()),
     session: None,
-    task: TASK.to_owned(),
+    task: TaskId::new(TASK),
     run: None,
     aggregate: false,
   };

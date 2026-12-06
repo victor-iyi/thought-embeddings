@@ -1,4 +1,4 @@
-//! Determinism against the remote tier, producer errors, reads, pins, listings, status and garbage collection.
+//! Determinism against the remote tier, producer errors, reads, pins, listings and status.
 
 mod common;
 
@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{COLLECT_ALL, REPORT_ALL, TestResult, entries, lock_path, named, object_dir, tmp_entries, writes};
-use the_store::{Determinism, DirTier, GcOptions, Key, Outcome, Store, StoreError, Verification};
+use common::{COLLECT_ALL, REPORT_ALL, TestResult, entries, named, object_dir, tmp_entries, writes};
+use the_store::{Determinism, DirTier, Key, Manifest, Outcome, Store, StoreError, Tier, Verification, WithCauses};
 
 /// A remote tier holding `kind`'s artifact made with "first", whose file has since been damaged, so another machine
 /// cannot fetch it and must produce it again; returns that machine's store and the directory holding it.
@@ -83,7 +83,15 @@ fn a_producer_error_keeps_its_cause_and_a_store_error_inside_stays_typed() -> Te
 
   assert_eq!(
     StoreError::Producer { key, source }.to_string(),
-    format!("producer for {key} failed: not a valid key: \"inner\"")
+    format!("cannot make artifact {key}")
+  );
+  assert_eq!(
+    WithCauses(&StoreError::Producer {
+      key,
+      source: StoreError::InvalidKey("inner".into()).into()
+    })
+    .to_string(),
+    format!(r#"cannot make artifact {key}: "inner" is not a valid key: a key is 64 lowercase hex characters"#)
   );
 
   Ok(())
@@ -174,6 +182,62 @@ fn pins_are_named_listed_moved_and_removed() -> TestResult {
   Ok(())
 }
 
+/// Pins each thread of the listing test below puts and removes in turn.
+const MOVING_PINS: usize = 8;
+
+/// Threads that put and remove pins while the listing test reads them.
+const MOVERS: usize = 4;
+
+/// Listings the test reads while the pins move.
+const LISTINGS: usize = 2_000;
+
+#[test]
+fn a_listing_leaves_out_a_pin_removed_while_it_reads() -> TestResult {
+  use std::sync::atomic::{AtomicBool, Ordering};
+
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let key = Key::from_bytes([7; 32]);
+  let done = AtomicBool::new(false);
+
+  store.pin("kept", &key)?;
+
+  let listings = std::thread::scope(|scope| {
+    for mover in 0..MOVERS {
+      let (store, done) = (&store, &done);
+
+      // What a live run does to its own pin, as often as it can: there, then gone.
+      scope.spawn(move || {
+        while !done.load(Ordering::Relaxed) {
+          for pin in 0..MOVING_PINS {
+            let name = format!("live.{mover}.{pin}");
+
+            if store.pin(&name, &key).is_ok() {
+              let _ = store.unpin(&name);
+            }
+          }
+        }
+      });
+    }
+
+    let listings: Vec<_> = (0..LISTINGS).map(|_| store.pins_with_prefix("")).collect();
+    done.store(true, Ordering::Relaxed);
+
+    listings
+  });
+
+  for listing in listings {
+    let pins = listing?;
+
+    assert!(
+      pins.contains(&("kept".to_owned(), key)),
+      "a pin nobody touched is in every listing"
+    );
+  }
+
+  Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn pinning_a_name_to_the_key_it_already_holds_writes_nothing() -> TestResult {
@@ -233,6 +297,7 @@ fn a_manifest_in_another_format_is_left_alone_until_a_forced_verify_moves_it_asi
       .get_or_create(&recipe, Determinism::Exact, writes("one"))
       .map(|_| ())
   ));
+
   assert!(format(store.verify(&artifact.key(), false).map(|_| ())));
   assert!(store.contains(&artifact.key()), "a plain read leaves it where it is");
   assert!(matches!(store.gc(COLLECT_ALL), Err(StoreError::GcRefused(_))));
@@ -317,95 +382,6 @@ fn a_store_without_a_remote_pushes_nothing() -> TestResult {
 
   assert_eq!(store.push()?, 0);
   assert_eq!(store.status()?.remote, None);
-
-  Ok(())
-}
-
-#[test]
-fn gc_spares_an_artifact_whose_key_is_locked_until_the_lock_is_released() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let (orphan, _) = store.get_or_create(&named("orphan")?, Determinism::Exact, writes("x"))?;
-
-  // The lock a producer or fetcher of this key would hold.
-  let lock = fs::File::open(lock_path(root.path(), &orphan.key()))?;
-  lock.lock()?;
-
-  let report = store.gc(COLLECT_ALL)?;
-
-  assert_eq!((report.spared, report.unreachable.len()), (1, 0));
-
-  assert_eq!(
-    report.unreachable_bytes, 0,
-    "the bytes of an artifact that stayed are not counted as removed"
-  );
-
-  assert!(store.contains(&orphan.key()));
-
-  drop(lock);
-
-  let report = store.gc(COLLECT_ALL)?;
-
-  assert_eq!(report.unreachable, [orphan.key()]);
-  assert_eq!((report.spared, report.unreachable_bytes), (0, 1));
-  assert!(!store.contains(&orphan.key()));
-
-  assert!(
-    !root
-      .path()
-      .join("stamps")
-      .join(format!("{}.json", orphan.key()))
-      .exists(),
-    "its stamp goes too"
-  );
-
-  Ok(())
-}
-
-#[test]
-fn gc_removes_old_quarantine_and_staging_and_reports_them_first() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-
-  let stale = root
-    .path()
-    .join("tmp")
-    .join(format!("{}-1-2-3", Key::from_bytes([4; 32])));
-
-  fs::create_dir(&stale)?;
-  fs::write(root.path().join("quarantine").join("stray-file"), "x")?;
-
-  fs::create_dir(
-    root
-      .path()
-      .join("quarantine")
-      .join(format!("{}-1-2-3", Key::from_bytes([5; 32]))),
-  )?;
-
-  let dry = store.gc(REPORT_ALL)?;
-
-  assert_eq!((dry.stale_staging, dry.old_quarantine, dry.applied), (1, 2, false));
-  assert!(stale.exists());
-
-  let applied = store.gc(COLLECT_ALL)?;
-
-  assert_eq!(
-    (applied.stale_staging, applied.old_quarantine, applied.applied),
-    (1, 2, true)
-  );
-
-  assert_eq!((tmp_entries(&store)?, entries(&store, "quarantine")?), (0, 0));
-
-  // With the default ages, fresh entries are neither reported nor removed.
-  fs::create_dir(&stale)?;
-
-  let default = store.gc(GcOptions {
-    apply: true,
-    ..GcOptions::default()
-  })?;
-
-  assert_eq!(default.stale_staging, 0);
-  assert!(stale.exists());
 
   Ok(())
 }
@@ -514,4 +490,55 @@ fn a_key_built_while_a_pool_asks_for_it_from_every_worker_never_waits_on_itself(
     .map_err(|_| "hung: a key's lock held by a thread that took a job asking for it")?;
 
   Ok(outcome?)
+}
+
+/// A tier that holds nothing and whose manifests cannot be read: a mount that fails for a moment.
+struct Unreadable;
+
+impl Tier for Unreadable {
+  fn describe(&self) -> String {
+    "unreadable".to_owned()
+  }
+
+  fn has(&self, _key: &Key) -> Result<bool, StoreError> {
+    Ok(false)
+  }
+
+  fn manifest(&self, _key: &Key) -> Result<Option<Manifest>, StoreError> {
+    Err(StoreError::Io {
+      path: "unreadable".into(),
+      source: std::io::ErrorKind::TimedOut.into(),
+    })
+  }
+
+  fn fetch(&self, _key: &Key, _dest: &Path) -> Result<bool, StoreError> {
+    Ok(false)
+  }
+
+  fn publish(&self, _manifest: &Manifest, _dir: &Path) -> Result<(), StoreError> {
+    Ok(())
+  }
+}
+
+#[test]
+fn an_exact_producer_whose_check_cannot_read_the_tier_installs_nothing() -> TestResult {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?.with_remote(Unreadable);
+
+  let exact = store.get_or_create(&named("unchecked")?, Determinism::Exact, writes("x"));
+
+  assert!(matches!(&exact, Err(StoreError::Io { .. })), "{exact:?}");
+
+  assert!(
+    !store.contains(&named("unchecked")?.key()),
+    "never served as a later hit"
+  );
+
+  assert_eq!(tmp_entries(&store)?, 0);
+
+  // A recipe-deterministic producer is not checked against the tier, so the tier's state does not matter.
+  let (_, outcome) = store.get_or_create(&named("unchecked")?, Determinism::Recipe, writes("x"))?;
+  assert_eq!(outcome, Outcome::Created);
+
+  Ok(())
 }

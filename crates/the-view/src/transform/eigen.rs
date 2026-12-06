@@ -1,5 +1,6 @@
-//! The inverse square root of a symmetric positive semi-definite matrix, by the cyclic Jacobi eigenvalue method:
-//! exact to rounding, sequential (so the same bits on every machine), and fast at the sizes channels come in.
+//! The eigenvalues and eigenvectors of a symmetric matrix, and the inverse square root of a positive semi-definite
+//! one, by the cyclic Jacobi eigenvalue method: exact to rounding, sequential (so the same bits on every machine), and
+//! fast at the sizes channels come in.
 
 /// Sweeps after which the method stops even if not converged; real covariances converge in under 15.
 const MAX_SWEEPS: usize = 100;
@@ -10,12 +11,24 @@ const MAX_SWEEPS: usize = 100;
 const RELATIVE_FLOOR: f64 = 1e-12;
 
 /// The eigenvalues and eigenvectors of the symmetric `n x n` row-major `matrix`: `(values, vectors)`, eigenvector
-/// `k` being column `k` of `vectors`.
+/// `k` being column `k` of `vectors` (row-major), the values in no particular order.
+///
+/// # Examples
+///
+/// ```
+/// let (values, vectors) = the_view::symmetric_eigen(&[2.0, 1.0, 1.0, 2.0], 2);
+/// let mut sorted = values.clone();
+/// sorted.sort_by(f64::total_cmp);
+///
+/// assert!((sorted[0] - 1.0).abs() < 1e-12 && (sorted[1] - 3.0).abs() < 1e-12, "{values:?}");
+/// assert!((vectors[0].abs() - 0.5_f64.sqrt()).abs() < 1e-12, "{vectors:?}");
+/// ```
+#[must_use]
 #[expect(
   clippy::many_single_char_names,
   reason = "the rotation's textbook names: a, v, n, t, c, s"
 )]
-pub(crate) fn eigen(matrix: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+pub fn symmetric_eigen(matrix: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
   let mut a = matrix.to_vec();
   let mut v = vec![0.0; n * n];
 
@@ -81,7 +94,7 @@ pub(crate) fn eigen(matrix: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
 /// Directions whose eigenvalue is at or below [`RELATIVE_FLOOR`] of the largest map to zero: the result is the
 /// pseudo-inverse square root.
 pub(crate) fn inverse_sqrt(matrix: &[f64], n: usize) -> Vec<f64> {
-  let (values, vectors) = eigen(matrix, n);
+  let (values, vectors) = symmetric_eigen(matrix, n);
   let largest = values.iter().copied().fold(0.0_f64, f64::max);
   let floor = largest * RELATIVE_FLOOR;
 

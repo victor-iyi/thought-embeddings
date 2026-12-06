@@ -135,7 +135,8 @@ impl Store {
     // Taken once and held until the entries are gone: a live producer holds this lock (exclusive, or shared for a
     // provisional key) for as long as its staging exists, so an entry is never removed under one.
     let _lock = match &group.key {
-      Some(key) => match self.try_lock(key)? {
+      // Removals only, nothing fanned out under the lock: the section needs no lent pool.
+      Some(key) => match self.try_lock_unfanned(key)? {
         Some(lock) => Some(lock),
         None => return Ok(swept),
       },
@@ -223,7 +224,7 @@ fn remove_entry(path: &Path) -> Result<bool, StoreError> {
 /// The key a staging or quarantine entry is named after: the first 64 characters of its name, when they are one.
 ///
 /// `name` is the entry's file name: one made by [`unique_name`](super::unique_name), or anything else found there.
-fn entry_key(name: &str) -> Option<Key> {
+pub(super) fn entry_key(name: &str) -> Option<Key> {
   name.get(..64).and_then(|hex| hex.parse().ok())
 }
 

@@ -119,6 +119,22 @@ fn check_pieces(stimulus: &[u64], counts: &[u16], width: usize) -> PyResult<()> 
   Ok(())
 }
 
+impl PyEmbeddings {
+  /// Embeddings over vectors already made, with `readings` shared as they are: no piece counts and no text gallery.
+  pub(crate) fn from_parts(name: String, readings: &PyReadings, vectors: Embeddings) -> Self {
+    Self {
+      inner: Arc::new(SourceHandle::new(
+        name,
+        Arc::clone(&readings.inner),
+        readings.frame.clone(),
+        vectors,
+        None,
+        None,
+      )),
+    }
+  }
+}
+
 #[pymethods]
 impl PyEmbeddings {
   /// Embeddings from arrays.
@@ -146,7 +162,7 @@ impl PyEmbeddings {
     text_ids: Option<&Bound<'_, PyAny>>,
     text_vectors: Option<&Bound<'_, PyAny>>,
   ) -> PyResult<Self> {
-    let bad = |error: the::verdict::VerdictError| PyValueError::new_err(error.to_string());
+    let bad = |error: the::verdict::VerdictError| PyValueError::new_err(crate::error::with_causes(&error));
 
     let (values, rows, dim) = matrix(py, "vectors", vectors)?;
 
@@ -218,12 +234,11 @@ impl PyEmbeddings {
     })
   }
 
-  /// Reads a `numpy.savez` or `savez_compressed` archive of embeddings.
+  /// Reads a `numpy.savez` or `savez_compressed` archive of embeddings: the readings archive `the embed` writes.
   ///
   /// The archive holds `embeddings` (readings by dimensions) and the columns `subject` and `content_id` (the
   /// stimulus: an archive without it is refused), and optionally `task`, `n_words`, `word_pieces`, and
-  /// `text_content_id` with `text_vectors`; each column may carry the `meta__` prefix the extractor writes. Stored
-  /// and deflate members are read.
+  /// `text_content_id` with `text_vectors`, each under its plain name. Stored and deflate members are read.
   ///
   /// Args:
   ///     path: The `.npz` file.

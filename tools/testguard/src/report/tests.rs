@@ -25,6 +25,7 @@ fn report(entries: Vec<Entry>, update_budgets: bool) -> Report {
     max_running: 2,
     update_budgets,
     entries,
+    work: Work::default(),
   }
 }
 
@@ -109,4 +110,35 @@ fn an_overrun_names_the_limit_that_applied() {
 
   // 2 x 64 + 128 = 256 MiB.
   assert!(report(vec![loose], false).table().contains("limit 256.0 MiB"));
+}
+
+#[test]
+fn a_report_written_before_work_was_counted_still_parses() {
+  let old = r#"{"memory_bytes": 1, "memory_fraction": 0.5, "max_running": 1, "update_budgets": false, "entries": []}"#;
+
+  let parsed = serde_json::from_str::<Report>(old).map(|report| report.work);
+
+  assert_eq!(parsed.ok(), Some(Work::default()));
+}
+
+#[test]
+fn the_table_closes_with_the_work_line() {
+  let mut counted = report(vec![entry("a:lib", Outcome::Passed, Verdict::Within)], false);
+
+  counted.work = Work {
+    test_builds: 1,
+    example_builds: 1,
+    tracked_listings: 1,
+    tree_digests: 1,
+    examples: 39,
+  };
+
+  assert_eq!(
+    counted.table().lines().last(),
+    Some("work: 1 test build, 1 example build, 1 git ls-files, 1 tree digest; 39 examples")
+  );
+  assert_eq!(
+    Work::default().line(),
+    "work: 0 test builds, 0 example builds, 0 git ls-files, 0 tree digests; 0 examples"
+  );
 }

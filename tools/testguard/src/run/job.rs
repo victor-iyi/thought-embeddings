@@ -1,26 +1,61 @@
-//! Running one test binary under a measuring child, with a kill timeout and bounded output.
+//! Running one test binary or example under a measuring child, with a kill timeout and bounded output.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
-use crate::discover::TestBinary;
 use crate::measure::{Measured, parse_result};
 
 /// The most output, in bytes, kept from one stream of a binary: the end of it, where a failure is.
 const OUTPUT_TAIL_BYTES: usize = 1 << 20;
 
-/// How often a running child is checked against its time limit.
-const POLL: Duration = Duration::from_millis(25);
-
 /// The least a binary may run before it is killed, however small its time budget.
 const MIN_KILL_SECS: u64 = 120;
+
+/// The variable the dynamic loader searches for libraries, the one cargo sets when it runs a test.
+const DYLIB_PATH_VAR: &str = if cfg!(target_os = "macos") {
+  "DYLD_FALLBACK_LIBRARY_PATH"
+} else {
+  "LD_LIBRARY_PATH"
+};
+
+/// The toolchain's library folder (`rustc --print target-libdir`), read once; `None` when rustc cannot say.
+fn target_libdir() -> Option<&'static Path> {
+  static LIBDIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+  LIBDIR
+    .get_or_init(|| {
+      let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+      let output = Command::new(rustc).args(["--print", "target-libdir"]).output().ok()?;
+
+      if !output.status.success() {
+        return None;
+      }
+
+      let text = String::from_utf8(output.stdout).ok()?;
+
+      Some(PathBuf::from(text.trim()))
+    })
+    .as_deref()
+}
+
+/// The loader's search path with `libdir` ahead of what `current` already holds.
+fn dylib_path(libdir: &Path, current: Option<&OsStr>) -> Option<OsString> {
+  let mut folders = vec![libdir.to_path_buf()];
+
+  folders.extend(current.into_iter().flat_map(std::env::split_paths));
+
+  std::env::join_paths(folders).ok()
+}
 
 /// What running one binary gave back.
 #[derive(Debug)]
@@ -71,26 +106,40 @@ pub(crate) fn supervise(command: &mut Command, limit: Duration) -> std::io::Resu
   let stdout = child.stdout.take().map(|pipe| thread::spawn(move || read_tail(pipe)));
   let stderr = child.stderr.take().map(|pipe| thread::spawn(move || read_tail(pipe)));
 
-  let status = loop {
-    if let Some(status) = child.try_wait()? {
-      break Some(status);
-    }
+  // The child is the leader of its own group, so its pid is the group's id.
+  let group = i32::try_from(child.id()).ok().map(Pid::from_raw);
 
-    if started.elapsed() >= limit {
-      // The group, not just the child: the measuring child's own child is the test binary.
-      if let Ok(pid) = i32::try_from(child.id()) {
-        // A group that is already gone is the goal, so a failure here changes nothing.
-        killpg(Pid::from_raw(pid), Signal::SIGKILL).unwrap_or(());
+  // A waiter thread owns the child, so the supervisor learns of its exit at once instead of at the next poll.
+  let (sender, receiver) = mpsc::channel();
+
+  let waiter = thread::spawn(move || {
+    // The supervisor holds the receiver until it has the status.
+    drop(sender.send(child.wait()));
+  });
+
+  let status = match receiver.recv_timeout(limit) {
+    Ok(status) => Some(status?),
+    Err(RecvTimeoutError::Timeout) => {
+      // The group, not just the child: the measuring child's own child is the test binary. The kill goes to the group
+      // id taken at spawn, since the waiter owns the `Child`. The one window is a child that exits and is reaped at
+      // this very instant: its group id is then free only once every process of the group is gone, and `killpg` on a
+      // group that is already gone is the goal, so a failure here changes nothing.
+      if let Some(group) = group {
+        killpg(group, Signal::SIGKILL).unwrap_or(());
       }
 
-      drop(child.kill());
-      child.wait()?;
+      receiver.recv().map_err(std::io::Error::other)??;
 
-      break None;
+      None
     }
-
-    thread::sleep(POLL);
+    Err(RecvTimeoutError::Disconnected) => {
+      return Err(std::io::Error::other(
+        "the thread waiting for the child ended without its status",
+      ));
+    }
   };
+
+  drop(waiter.join());
 
   let wall_secs = started.elapsed().as_secs_f64();
 
@@ -145,33 +194,57 @@ fn unmeasured(wall_secs: f64, output: String, timed_out: bool) -> JobResult {
   }
 }
 
-/// Runs `binary` through `testguard measure` (`guard`, this program), the way cargo would: from the package's folder,
-/// with its manifest variables, and with `threads` for libtest and rayon (0 leaves both unset: all cores).
+/// What to run through the measuring child, and where and with what.
+pub(crate) struct Launch<'a> {
+  /// The key it is reported under.
+  pub(crate) key: &'a str,
+  /// The executable.
+  pub(crate) program: &'a Path,
+  /// Its arguments.
+  pub(crate) arguments: &'a [String],
+  /// The working directory.
+  pub(crate) directory: &'a Path,
+  /// The folder of its package, for `CARGO_MANIFEST_DIR`.
+  pub(crate) manifest_dir: &'a Path,
+  /// Its package, for `CARGO_PKG_NAME`.
+  pub(crate) package: &'a str,
+  /// The threads it runs with; 0 leaves them unpinned.
+  pub(crate) threads: usize,
+  /// Whether libtest's thread count is pinned too (a test harness, not an example).
+  pub(crate) libtest: bool,
+}
+
+/// Runs `launch` through `testguard measure` (`guard`, this program), the way cargo would: with the package's manifest
+/// variables and `threads` for rayon (and for libtest when it is a test harness; 0 leaves them unset: all cores).
 ///
-/// A binary that cannot start, gives no result, or runs past `limit` is a failed [`JobResult`], never an error, so one
-/// broken binary does not end the run and lose the passes of the others.
-pub(crate) fn execute(
-  guard: &Path,
-  binary: &TestBinary,
-  arguments: &[String],
-  threads: usize,
-  limit: Duration,
-) -> JobResult {
+/// A program that cannot start, gives no result, or runs past `limit` is a failed [`JobResult`], never an error, so
+/// one broken program does not end the run and lose the passes of the others.
+pub(crate) fn execute(guard: &Path, launch: &Launch<'_>, limit: Duration) -> JobResult {
   let mut command = Command::new(guard);
 
   command
     .arg("measure")
     .arg("--")
-    .arg(&binary.executable)
-    .args(arguments)
-    .current_dir(&binary.manifest_dir)
-    .env("CARGO_MANIFEST_DIR", &binary.manifest_dir)
-    .env("CARGO_PKG_NAME", &binary.package);
+    .arg(launch.program)
+    .args(launch.arguments)
+    .current_dir(launch.directory)
+    .env("CARGO_MANIFEST_DIR", launch.manifest_dir)
+    .env("CARGO_PKG_NAME", launch.package);
 
-  if threads > 0 {
-    command
-      .env("RUST_TEST_THREADS", threads.to_string())
-      .env("RAYON_NUM_THREADS", threads.to_string());
+  // A proc-macro crate's test binary links the standard library dynamically, so it finds it only where cargo would
+  // point the loader: the toolchain's library folder.
+  if let Some(libdir) = target_libdir()
+    && let Some(path) = dylib_path(libdir, std::env::var_os(DYLIB_PATH_VAR).as_deref())
+  {
+    command.env(DYLIB_PATH_VAR, path);
+  }
+
+  if launch.threads > 0 {
+    command.env("RAYON_NUM_THREADS", launch.threads.to_string());
+
+    if launch.libtest {
+      command.env("RUST_TEST_THREADS", launch.threads.to_string());
+    }
   }
 
   let supervised = match supervise(&mut command, limit) {
@@ -186,7 +259,7 @@ pub(crate) fn execute(
       "{}\nkilled after {:.0} s: {} did not finish within its limit of {} s",
       supervised.stderr,
       supervised.wall_secs,
-      binary.key(),
+      launch.key,
       limit.as_secs()
     );
 
@@ -203,8 +276,7 @@ pub(crate) fn execute(
       supervised.wall_secs,
       format!(
         "the measuring child for {} ended with {status} and no result:\n{}",
-        binary.key(),
-        supervised.stderr
+        launch.key, supervised.stderr
       ),
       false,
     ),

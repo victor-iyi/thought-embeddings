@@ -3,11 +3,13 @@
 //! The ingest engine, the same for every dataset. An [`Adapter`] says what a dataset is: its card, where its files
 //! are, how to parse and lower one unit. The engine does the rest, once.
 //!
-//! - [`fetch()`] downloads the published files, several at once. A download resumes where it stopped and is checked
+//! - `fetch()` downloads the published files, several at once. A download resumes where it stopped and is checked
 //!   against the size and checksum its host publishes. A failure that may pass is retried; one that will not is not.
 //! - [`build`] runs every unit (one recording's source files) start to finish, units side by side: source -> native
 //!   artifact ([`Native`], optional) -> THE-IR recording. Each source byte is read once. It then indexes the source
 //!   (pinned `source.<id>`) and the recordings (pinned `dataset.<id>`).
+//! - [`build_as_ready`] is that build while the files arrive: a unit starts once its own files are in place
+//!   ([`Ready`]). With `net`, `fetch_and_build` runs a fetch and such a build side by side.
 //! - [`verify`] compares each native artifact's digest with an independent reader's ([`Parity`]) and republishes
 //!   both indexes with the outcome.
 //!
@@ -30,6 +32,11 @@
 //! `testing` adds the `testing` module: a demo dataset (`testing::Demo`, `testing::CheckedDemo`) and a local HTTP
 //! server (`testing::Server`), for tests, doctests and examples. It also turns on `the-adapter`'s MAT file writers
 //! (`mat::testing`, `mat73::testing`). The examples in these docs use it.
+//!
+//! `net` adds the downloads: `fetch()` and `fetch_files`, their awaited forms `fetch_async` and `fetch_files_async`,
+//! and the `net` module with the one HTTP client of the process (`net::Client`) on the async runtime they run on. It
+//! is off by default, so no artifact's key depends on the socket stack; the `the` facade turns it on. Without it the
+//! fetch module keeps its plain data and digests: `FetchSummary`, `FetchOptions`, `RemoteFile`, `sha256_file`.
 //!
 //! # Examples
 //!
@@ -61,36 +68,37 @@
 //! # }
 //! ```
 
-pub mod engine;
+mod engine;
 pub mod fetch;
-pub mod index;
-pub mod jobs;
+mod index;
+mod jobs;
 mod location;
+#[cfg(feature = "net")]
+pub mod net;
+#[cfg(test)]
+mod test_support;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod util;
 
 pub use engine::{
-  BuildSummary, StageTimes, UnitOutcome, UnitParity, VerifySummary, build, pinned_dataset, pinned_index, verify,
+  BuildSummary, Ready, StageTimes, UnitOutcome, UnitParity, VerifySummary, build, build_as_ready, pinned_dataset,
+  pinned_index, verify,
 };
-pub use fetch::{FetchSummary, Fetched, FetchedFile, fetch};
+#[cfg(feature = "net")]
+pub use engine::{fetch_and_build, fetch_and_build_blocking};
+pub use fetch::{FetchOptions, FetchSummary, Fetched, FetchedFile, Obtained};
+#[cfg(feature = "net")]
+pub use fetch::{fetch, fetch_async, fetch_files, fetch_files_async};
 pub use index::{
   ParityState, ParityStatus, SourceIndex, SourceRecord, UnitRecord, dataset_pin, pinned_source, require_verified,
   source_pin, verified_source,
 };
 pub use jobs::{DEFAULT_JOBS, Options, default_jobs};
 pub use location::{DATA_ENV, PARITY_ENV, default_parity, default_source, source_dir};
+#[cfg(feature = "net")]
+pub use net::{Client, Ranged, from_io};
 pub use the_adapter::{
   Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Probe, Remote, RemoteFile, Source, Unit, adapter,
   error, hdf5, mat, mat73, probe, probe_with, source,
-};
-
-use the_store::CrateStatus;
-
-/// This crate's status: its phase, whether that phase's gate has passed, and a one-line summary for the status table.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-ingest",
-  phase: 1,
-  built: true,
-  summary: "Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity",
 };

@@ -25,15 +25,18 @@
 use std::path::Path;
 
 use crate::{
-  Access, Channel, ChannelKind, DatasetCard, Event, EventKind, FeatureSpec, Frame, IrError, Level, Modality, Montage,
-  Omission, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId, RecordingWriter, SignalForm, StreamId,
-  StreamKind, Unit,
+  Access, Channel, ChannelKind, DatasetCard, DatasetId, Event, EventKind, FeatureSpec, Frame, IrError, Level, Modality,
+  Montage, Omission, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId, RecordingWriter, SignalForm,
+  StreamId, StreamKind, SubjectId, TaskId, Unit,
 };
+
+/// The id of the dataset every fixture here belongs to.
+pub const DEMO: DatasetId = DatasetId::from_static("demo");
 
 /// The identity of a `demo` recording of `subject` doing `task`.
 #[must_use]
 pub fn id(subject: &str, task: &str) -> RecordingId {
-  RecordingId::new("demo", subject, task)
+  RecordingId::new(DEMO, SubjectId::new(subject), TaskId::new(task))
 }
 
 /// A provenance with one counted (empty) omission.
@@ -94,7 +97,7 @@ pub fn gaze() -> Montage {
 #[must_use]
 pub fn card() -> DatasetCard {
   DatasetCard {
-    id: "demo".to_owned(),
+    id: DEMO,
     name: "Demo".to_owned(),
     version: "1".to_owned(),
     modality: Modality::Eeg,

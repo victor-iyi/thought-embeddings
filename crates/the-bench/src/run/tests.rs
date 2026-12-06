@@ -233,3 +233,19 @@ fn the_suite_is_named_after_the_last_segment_of_its_functions_path() {
 
   assert_eq!(suite_name("store"), "store");
 }
+
+#[test]
+fn a_failed_benchmark_prints_its_cause() {
+  let error = BenchError::Benchmark {
+    name: "store/publish".to_owned(),
+    source: Box::new(BenchError::Check("the artifact was created".to_owned())),
+  };
+
+  assert_eq!(
+    failure("store", &error),
+    concat!(
+      r#"the-bench store: benchmark "store/publish" failed: "#,
+      "a benchmark's own check did not hold: the artifact was created"
+    )
+  );
+}

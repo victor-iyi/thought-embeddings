@@ -152,7 +152,7 @@ fn resample_table(columns: &[&[f64]], options: &Bootstrap, cancel: &Cancel) -> O
 }
 
 /// The percentile interval of resample statistics: their `(1 - level) / 2` and `(1 + level) / 2` quantiles.
-fn percentile_interval(mut statistics: Vec<f64>, level: f64) -> Interval {
+pub(super) fn percentile_interval(mut statistics: Vec<f64>, level: f64) -> Interval {
   statistics.sort_unstable_by(f64::total_cmp);
 
   let tail = (1.0 - level) / 2.0;
@@ -220,7 +220,7 @@ pub(crate) fn interval_table(
 }
 
 /// The percentile bootstrap interval of the mean of `values`: `resamples` resamples with replacement, each drawn
-/// from its own stream, and the quantiles of their means by linear interpolation (numpy's default).
+/// from its own stream, and the quantiles of their means by linear interpolation between order statistics.
 ///
 /// The interval does not depend on the thread count. It is unknown (NaN bounds) for no values or no resamples.
 ///
@@ -316,8 +316,9 @@ pub fn paired_bootstrap_interval(
   Ok(paired.into_iter().next().unwrap_or(Interval::unknown(options.level)))
 }
 
-/// The `q` quantile of sorted values by linear interpolation, numpy's default: virtual index `(n - 1) q`, and the
-/// interpolation written from the nearer end, as numpy's `_lerp` does. NaN for no values.
+/// The `q` quantile of sorted values by linear interpolation between order statistics: virtual index `(n - 1) q`,
+/// and the interpolation written from the nearer of the two values, so `q = 1` gives the largest exactly. NaN for no
+/// values.
 ///
 /// # Examples
 ///

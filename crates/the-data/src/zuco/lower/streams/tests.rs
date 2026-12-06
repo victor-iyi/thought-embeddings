@@ -58,10 +58,10 @@ fn batches_take_whole_runs_up_to_the_limit_and_a_longer_run_alone() {
 /// A recording writer in `dir` with one stream of one channel.
 fn one_channel(dir: &std::path::Path) -> Result<(RecordingWriter, StreamId), the_ir::IrError> {
   let id = the_ir::RecordingId {
-    dataset: "demo".to_owned(),
-    subject: "S1".to_owned(),
+    dataset: the_ir::DatasetId::from_static("demo"),
+    subject: the_ir::SubjectId::new("S1"),
     session: None,
-    task: "T".to_owned(),
+    task: the_ir::TaskId::new("T"),
     run: None,
     aggregate: false,
   };
@@ -347,14 +347,7 @@ fn a_segments_loss_is_the_loss_of_its_times_taken_one_by_one_whatever_its_length
 
 #[test]
 fn a_batch_is_sized_by_the_pool_that_converts_it_and_never_above_its_cap() -> TestResult {
-  let on = |threads: usize| -> Result<usize, rayon::ThreadPoolBuildError> {
-    Ok(
-      rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()?
-        .install(batch_values),
-    )
-  };
+  let on = |threads: usize| -> Result<usize, rayon::ThreadPoolBuildError> { Ok(pool(threads)?.install(batch_values)) };
 
   // One thread: a few tasks, an eighth of the cap, so a unit lowered on its own thread holds 1 MiB and not 8.
   assert_eq!(on(1)?, TASKS_PER_THREAD * TASK_VALUES);

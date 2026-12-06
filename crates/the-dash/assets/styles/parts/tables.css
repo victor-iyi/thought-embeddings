@@ -1,0 +1,308 @@
+/* Parts: tables and their table switch, label and value lists, matrix cells and the grid of a plan in motion. */
+
+/* ---------------------------------------------------------------- tables */
+
+.table-switch {
+  display: inline-flex;
+}
+
+.data-table-wrap {
+  max-width: 100%;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-small);
+  /* Scroll shadows: an edge darkens while columns lie beyond it; the covers scroll with the table and hide the shadow
+     once that edge is reached, so a table that fits shows none. */
+  background:
+    linear-gradient(to right, var(--surface) 40%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 22%, transparent), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 22%, transparent), transparent) right / 12px 100% no-repeat scroll,
+    var(--surface);
+}
+
+/* A table that is the page: it takes the height below its controls and holds its header and first column. */
+.data-table-wrap.page-table {
+  height: max(320px, calc(100dvh - var(--table-top, 240px)));
+  max-height: none;
+}
+
+.data-table-wrap.page-table th:first-child,
+.data-table-wrap.page-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.data-table-wrap.page-table thead th:first-child {
+  z-index: 3;
+  background: var(--surface-sunk);
+}
+
+table.data {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+}
+
+table.data caption {
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+table.data th,
+table.data td {
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+table.data tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+table.data tbody tr:hover > td {
+  background: color-mix(in srgb, var(--surface-sunk) 70%, transparent);
+}
+
+table.data thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-sunk);
+  color: var(--header);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.02em;
+  text-align: left;
+}
+
+table.data th.num,
+table.data td.num {
+  text-align: right;
+}
+
+table.data td.unknown {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+table.data td.wrap {
+  min-width: 12em;
+  white-space: normal;
+}
+
+/* A cell's text that may break anywhere, for long unbroken values in a narrow panel. */
+table.data .wrap-any {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+table.data tr[aria-selected='true'] > td {
+  background: var(--tint-evaluation);
+  box-shadow: inset 0 1px 0 var(--focus), inset 0 -1px 0 var(--focus);
+}
+
+table.data tr.group-row > th {
+  background: var(--surface-sunk);
+  text-align: left;
+  white-space: normal;
+}
+
+/* Label and value as a quiet list; used where a record has no plotted data. */
+dl.kv {
+  display: grid;
+  grid-template-columns: minmax(7em, max-content) minmax(0, 1fr);
+  gap: 2px var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+dl.kv dt {
+  color: var(--text-muted);
+}
+
+dl.kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- matrix cells */
+
+.mx-cell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 2px;
+  min-width: 104px;
+  min-height: 64px;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+button.mx-cell:hover {
+  border-color: var(--role-evaluation);
+}
+
+.mx-cell[data-fill='solid'] {
+  background: var(--mx-fill);
+  color: var(--mx-ink);
+  border-color: transparent;
+}
+
+.mx-cell[data-fill='mixed'] {
+  background: repeating-linear-gradient(135deg, var(--mx-fill) 0 6px, var(--surface) 6px 9px);
+  color: var(--text);
+}
+
+.mx-cell[data-fill='mixed'] .mx-value {
+  background: var(--surface);
+  border-radius: 3px;
+  padding: 0 3px;
+  justify-self: start;
+}
+
+.mx-cell[data-fill='none'] {
+  background: repeating-linear-gradient(135deg, var(--tint-floor) 0 2px, transparent 2px 7px), var(--surface);
+}
+
+.mx-cell[data-fill='unknown'] {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.mx-cell .mx-value {
+  font-weight: var(--weight-strong);
+  font-size: var(--text-md);
+}
+
+.mx-cell .mx-note {
+  font-size: var(--text-xs);
+  opacity: 0.92;
+}
+
+.mx-cell svg.mx-seeds {
+  width: 100%;
+  height: 14px;
+  overflow: visible;
+}
+
+.mx-seeds .mx-seed {
+  stroke: currentColor;
+  stroke-width: 1.2;
+  fill: currentColor;
+}
+
+.mx-seeds .mx-seed[data-cleared='false'] {
+  fill: transparent;
+}
+
+.mx-seeds .mx-track {
+  stroke: currentColor;
+  stroke-opacity: 0.35;
+}
+
+.mx-ramp-1 { --mx-fill: var(--ramp-1); --mx-ink: var(--ramp-ink-1); }
+.mx-ramp-2 { --mx-fill: var(--ramp-2); --mx-ink: var(--ramp-ink-2); }
+.mx-ramp-3 { --mx-fill: var(--ramp-3); --mx-ink: var(--ramp-ink-3); }
+.mx-ramp-4 { --mx-fill: var(--ramp-4); --mx-ink: var(--ramp-ink-4); }
+.mx-ramp-5 { --mx-fill: var(--ramp-5); --mx-ink: var(--ramp-ink-5); }
+
+.mx-key {
+  display: flex;
+  gap: var(--space-2) var(--space-4);
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.mx-key .mx-cell {
+  min-width: 34px;
+  min-height: 20px;
+  padding: 0;
+}
+
+/* The grid of a plan in motion: arms as blocks, folds as rows, seeds as columns, each run a state square. */
+.state-grid {
+  display: flex;
+  gap: var(--space-2) var(--space-6);
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.state-grid .arm {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.state-grid .squares {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+  justify-content: start;
+  font-size: var(--text-xs);
+}
+
+.state-grid .squares > span {
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.state-grid .squares > span.fold {
+  padding-right: var(--space-2);
+  text-align: left;
+}
+
+
+/* Heat grids: a matrix of values as colour, its labels at the edges, a hatch-free blank for a missing value. */
+.heat {
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.heat-cell:focus-visible {
+  outline: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.heat-none {
+  fill: var(--surface-sunk);
+  stroke: var(--rule-strong);
+  stroke-dasharray: 2 2;
+}
+
+.heat-row,
+.heat-col {
+  fill: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.heat-legend {
+  display: grid;
+  grid-template-columns: auto minmax(80px, 220px) auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.heat-ramp {
+  height: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+}

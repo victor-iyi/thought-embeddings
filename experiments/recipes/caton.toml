@@ -1,0 +1,102 @@
+schema = 1
+program = "contrastive"        # contrastive | ridge (the linear baseline)
+precision = "f32"              # f32 | f16 | bf16; there is no auto
+replicate = ""                 # a keyed label that gives the same recipe a second key, for a deliberate repeat
+control = "none"               # none | noise | shuffled; none adds nothing to the key
+
+[view]
+kind = "fixation"              # one epoch per fixated word
+policy = "first"               # the first fixation of each word
+window = { onset_ms = [0, 600] }  # 0.6 s from the first fixation's onset, no pre-onset span
+unit = "word"                  # one reading per fixated word, its sentence read beside it
+reference = "native"
+rate_hz = 100                  # every recording read at 100 Hz: the model's 60-sample window is 0.6 s
+lowpass_hz = 40                # low-passed at 40 Hz with the resampling, before any epoch is cut
+demean = true                  # each epoch's per-channel mean removed, in place of a pre-onset baseline
+
+[fit]
+kind = "zscore"                # fitted on the training role only
+per = "subject"                # each subject's own mean and deviation, from its training rows; pooled under a
+                               # protocol where a subject has none (hold_out_groups, loso)
+clamp = 5.0                    # every standardised value held within 5 deviations, on the device as on the host
+
+[model]
+kind = "brainmodule"
+channels = 105
+window = 60                    # samples: 0.6 s at 100 Hz
+# Spatial attention over 2D positions (K = 32, 270 virtual channels, sensors dropped within 0.2 of a point), a
+# subject layer with an unknown slot, five dilated GLU blocks of width 320, the attention pool over time; in
+# training a time shift of up to 4 samples (40 ms at 100 Hz) and a gain in [0.9, 1.1] per channel.
+brain = { virtual_channels = 270, fourier = 32, spatial_dropout = 0.2, subject_layer = true, subjects = 24, subject_dropout = 0.1, blocks = 5, width = 320, context = true, shift = 4, gain = 0.1 }
+words = { width = 512, heads = 8, layers = 4 }
+head = { kind = "plain", hidden = 512 }
+dropout = 0.1
+
+[text]
+kind = "registry"
+model = "e5-base-v2"
+level = "word"                 # sentence | label | word: a word target per word
+layer = 6                      # the text model's hidden layer word targets are read at
+
+[sampler]
+kind = "uniform"
+batch = 16                     # sentences a step draws, not words: every word of them is an anchor and a negative
+                               # (about 200 words); each step's count is the `batch/anchors` scalar. 64 sentences
+                               # (about 1,000 words) needs more memory than a 24 GiB machine holds
+
+[loss]
+kind = "dsiglip"               # sigmoid pairwise loss, learnable temperature and bias; repeated texts dropped
+temperature = 0.1
+bias = -10.0
+max_scale = 100.0
+band = 1
+same_task = true
+min_candidates = 8
+vicreg = { variance = 0.0, covariance = 0.0 }
+
+[optim]
+kind = "adamw"
+lr = 1e-4
+weight_decay = 0.01
+decay = "all"                  # the windowed layout decays every parameter
+betas = [0.9, 0.999]
+eps = 1e-8
+clip_norm = 1.0
+accumulate = 1
+grad_cache = { chunk = 0 }     # readings per chunk; 0 is off
+
+[schedule]
+kind = "warmup_cosine"
+warmup = 0.0                   # cosine from the peak
+floor = 0.01
+
+[budget]
+epochs = 50
+patience = 10                  # evaluations without improvement before stopping
+
+[select]
+kind = "balanced_top"           # balanced top-K: each word's queries weigh as one
+gallery = { kind = "vocab", top = 250 }
+k = 10
+every = 1                      # epochs
+
+[eval]
+galleries = [{ kind = "vocab", top = 250 }, { kind = "text" }]   # vocab:250, and vocab:all (every text)
+floors = "defaults"
+probes = ["length"]
+resamples = 2000
+monitor_resamples = 200
+
+[exec]                         # how to run it; never part of a key; recorded in every card
+device = "auto"
+feed = "auto"                  # auto | resident | stream
+feed_threads = 0               # 0: max(2, cores / 4)
+prefetch = 2
+ladder = { token_step = 16, windows = "pow2", word_step = 8 }
+masks = "host"                 # auto | host | device
+checkpoint = { secs = 600, keep = "best" }     # keep: best | last | all
+log_every = 10
+autotune = "minimal"
+tier_every = 0
+slots = 1
+eval_device = "same"           # same | flex

@@ -9,8 +9,10 @@ use super::capability::Capability;
 use super::index::{DatasetIndex, RecordingEntry, StreamSummary, level_counts};
 use crate::card::DatasetCard;
 use crate::error::IrError;
+use crate::ids::{SubjectId, TaskId};
 use crate::json::write_json;
 use crate::layout::{DATASET_JSON, EventKind, IR_VERSION, NO_TEXT, StreamKind, event, event_text};
+use crate::montage::ChannelKind;
 use crate::recording::{Recording, RecordingId};
 use crate::text::{ContentId, Level, TextTable};
 
@@ -77,11 +79,11 @@ pub struct DatasetBuilder {
   /// Each text holds its first reader, as an index into `interned`, and whether a second subject has read it since.
   readers: BTreeMap<ContentId, Readers>,
   /// Every non-aggregate subject added so far, to its index in the order first seen.
-  interned: BTreeMap<String, u16>,
+  interned: BTreeMap<SubjectId, u16>,
   /// Subjects with neural samples for some event.
-  subjects: BTreeSet<String>,
+  subjects: BTreeSet<SubjectId>,
   /// Tasks of every recording.
-  tasks: BTreeSet<String>,
+  tasks: BTreeSet<TaskId>,
   /// Capabilities found so far.
   found: Found,
   /// Whether every neural stream so far has complete positions.
@@ -244,6 +246,16 @@ impl DatasetBuilder {
       found.insert(Capability::GazeStream);
     }
 
+    if meta.streams.iter().any(|stream| {
+      stream
+        .montage
+        .channels
+        .iter()
+        .any(|channel| channel.kind == ChannelKind::Eog)
+    }) {
+      found.insert(Capability::ChannelsEog);
+    }
+
     if meta.features.iter().any(|feature| feature.event == EventKind::Word) {
       found.insert(Capability::GazeFeatures);
     }
@@ -341,7 +353,8 @@ impl DatasetBuilder {
     }
 
     // Refused before anything is interned, so a refusal leaves the builder as it was.
-    if !id.aggregate && !self.interned.contains_key(&id.subject) && self.interned.len() > usize::from(u16::MAX) {
+    if !id.aggregate && !self.interned.contains_key(id.subject.as_str()) && self.interned.len() > usize::from(u16::MAX)
+    {
       return Err(IrError::invalid(
         &scan.dir,
         format!(
@@ -388,13 +401,13 @@ impl DatasetBuilder {
   /// The index of `subject`, interning it on first sight.
   ///
   /// The caller has checked that a new subject still fits in `u16`; one that does not would share the last index.
-  fn intern(&mut self, subject: &str) -> u16 {
+  fn intern(&mut self, subject: &SubjectId) -> u16 {
     if let Some(&index) = self.interned.get(subject) {
       return index;
     }
 
     let index = u16::try_from(self.interned.len()).unwrap_or(u16::MAX);
-    self.interned.insert(subject.to_owned(), index);
+    self.interned.insert(subject.clone(), index);
 
     index
   }
@@ -482,88 +495,4 @@ impl DatasetBuilder {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn found_capabilities_come_back_sorted_and_each_once() {
-    let mut found = Found::default();
-    assert_eq!(found.sorted(), Vec::new());
-
-    for capability in [
-      Capability::TasksMulti,
-      Capability::TextWord,
-      Capability::TasksMulti,
-      Capability::NeuralTrial,
-    ] {
-      found.insert(capability);
-    }
-
-    assert_eq!(
-      found.sorted(),
-      [Capability::TextWord, Capability::NeuralTrial, Capability::TasksMulti]
-    );
-
-    let mut all = Found::default();
-
-    for capability in Capability::ALL {
-      all.insert(capability);
-    }
-
-    assert_eq!(all.sorted(), Capability::ALL, "every capability has its own bit");
-
-    let mut sorted = Capability::ALL;
-    sorted.sort_unstable();
-
-    assert_eq!(
-      sorted,
-      Capability::ALL,
-      "ALL order is the sort order the index is written in"
-    );
-
-    let mut other = Found::default();
-    other.insert(Capability::GazeStream);
-    found.extend(other);
-
-    assert!(found.sorted().contains(&Capability::GazeStream));
-  }
-
-  #[test]
-  fn a_subject_past_the_limit_is_refused_before_anything_is_added() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    // One trial labelled "house", read by subject S1.
-    let recording = crate::testing::one_trial(dir.path())?;
-
-    // A builder that has already seen every subject its two-byte reader index can name.
-    let mut full = DatasetBuilder::new(crate::testing::card());
-    full.interned = (0..=u16::MAX).map(|n| (format!("subject {n}"), n)).collect();
-
-    let refused = full.add(Key::from_bytes([1; 32]), &recording);
-
-    assert!(
-      matches!(&refused, Err(IrError::Invalid { reason, .. }) if reason.contains("past the 65536 subjects")),
-      "{refused:?}"
-    );
-
-    assert_eq!(full.interned.len(), 1 << 16, "no subject was interned");
-    assert!(full.texts.is_empty() && full.entries.is_empty() && full.identities.is_empty());
-    assert!(full.tasks.is_empty() && full.readers.is_empty() && full.found == Found::default());
-
-    // A subject it already knows is no new subject, so the same recording is taken once S1 is one of them.
-    let mut known = DatasetBuilder::new(crate::testing::card());
-
-    known.interned = (0..u16::MAX)
-      .map(|n| (format!("subject {n}"), n))
-      .chain([("S1".to_owned(), u16::MAX)])
-      .collect();
-
-    known.add(Key::from_bytes([1; 32]), &recording)?;
-
-    assert_eq!(
-      (known.interned.len(), known.entries.len(), known.texts.len()),
-      (1 << 16, 1, 1)
-    );
-
-    Ok(())
-  }
-}
+mod tests;

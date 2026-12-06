@@ -5,10 +5,81 @@
 //! binomial tail, basis and every floor, and there is no way to ask for the number alone as text.
 
 use pyo3::prelude::*;
-use the::verdict::{Basis, FitBasis, FloorOutcome, Interval, Metric, ModelFit, Queries, Summary};
+use the::store::Closed;
+use the::verdict::{
+  Basis, FitBasis, FloorOutcome, GalleryName, Interval, Metric, ModelFit, Positives, Presentation, Queries, Summary,
+};
 
 use super::record::{record, shown};
-use super::{floor_name, gallery_parts, metric_name};
+use super::{floor_name, metric_name};
+use crate::choice::Choice;
+
+/// What was fitted before a scoring, by the tag its basis stores: `none`, `train_split` or `enrollment`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "fit")]
+pub(crate) enum FitKind {
+  /// Nothing.
+  None,
+  /// A transform fitted on the training split.
+  TrainSplit,
+  /// A transform fitted on the held-out subject's own epochs.
+  Enrollment,
+}
+
+impl FitKind {
+  /// The kind of `fit`.
+  const fn of(fit: &FitBasis) -> Self {
+    match fit {
+      FitBasis::None => Self::None,
+      FitBasis::TrainSplit { .. } => Self::TrainSplit,
+      FitBasis::Enrollment { .. } => Self::Enrollment,
+    }
+  }
+}
+
+/// What the caller declared a model was trained on, by the tag its basis stores: `undeclared` or `declared`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "model fit")]
+pub(crate) enum ModelFitKind {
+  /// Nothing was declared.
+  Undeclared,
+  /// The training subjects were named.
+  Declared,
+}
+
+impl ModelFitKind {
+  /// The kind of `model`.
+  const fn of(model: &ModelFit) -> Self {
+    match model {
+      ModelFit::Undeclared => Self::Undeclared,
+      ModelFit::Declared { .. } => Self::Declared,
+    }
+  }
+}
+
+/// What the presentation order of a reader gallery's queries lets a number mean, by the tag its basis stores:
+/// `unrecorded`, `stimulus_and_position_locked` or `partial`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "presentation order")]
+pub(crate) enum PresentationOrder {
+  /// The source records no presentation order.
+  Unrecorded,
+  /// Every scored query meets a positive, and no other candidate, at its own presentation place.
+  StimulusAndPositionLocked,
+  /// Some scored queries, perhaps none, are position-locked.
+  Partial,
+}
+
+impl PresentationOrder {
+  /// The tag of `presentation`.
+  const fn of(presentation: Presentation) -> Self {
+    match presentation {
+      Presentation::Unrecorded => Self::Unrecorded,
+      Presentation::Locked { .. } => Self::StimulusAndPositionLocked,
+      Presentation::Partial { .. } => Self::Partial,
+    }
+  }
+}
 
 record! {
   /// A confidence interval, as `[low, high]` at `level`.
@@ -16,7 +87,7 @@ record! {
   /// Example:
   ///     >>> verdict.bootstrap([0.0, 1.0, 1.0, 0.0, 1.0], seed=1).level
   ///     0.95
-  PyInterval("Interval") wraps Interval, text = shown::<Interval>;
+  PyInterval("Interval") wraps Interval as super::IntervalHint, text = shown::<Interval>;
 
   /// The lower bound.
   #[getter]
@@ -55,8 +126,14 @@ record! {
 
 /// A queries record's text: how many were offered, scored, excluded and unlabelled.
 fn queries_text(queries: &Queries) -> String {
+  let outside = if queries.outside_vocabulary > 0 {
+    format!(", outside_vocabulary={}", queries.outside_vocabulary)
+  } else {
+    String::new()
+  };
+
   format!(
-    "Queries(total={}, scored={}, excluded_no_positive={}, unlabelled={}, non_finite={})",
+    "Queries(total={}, scored={}, excluded_no_positive={}, unlabelled={}, non_finite={}{outside})",
     queries.total, queries.scored, queries.excluded_no_positive, queries.unlabelled, queries.non_finite
   )
 }
@@ -65,7 +142,7 @@ record! {
   /// How many queries a scoring was offered and what became of them.
   ///
   /// A query with no positive among its candidates is excluded and counted, never scored zero.
-  PyQueries("Queries") wraps Queries, text = queries_text;
+  PyQueries("Queries") wraps Queries as super::QueriesHint, text = queries_text;
 
   /// The labelled queries offered.
   #[getter]
@@ -96,11 +173,19 @@ record! {
   fn non_finite(&self) -> usize {
     self.inner.non_finite
   }
+
+  /// The labelled queries whose word is outside a vocabulary gallery's words.
+  ///
+  /// They are never scored, so a number on the gallery speaks only for the rest; 0 on any other gallery.
+  #[getter]
+  fn outside_vocabulary(&self) -> usize {
+    self.inner.outside_vocabulary
+  }
 }
 
 record! {
   /// The mean, median and range of a count, such as the candidates per query.
-  PySummary("Summary") wraps Summary, text = shown::<Summary>;
+  PySummary("Summary") wraps Summary as super::SummaryHint, text = shown::<Summary>;
 
   /// The mean.
   #[getter]
@@ -131,7 +216,7 @@ record! {
   /// What a number was measured on: dataset, gallery, positives, denominator, candidates and fit.
   ///
   /// Two metrics are comparable only on the same basis; `gallery_key` digests everything the gallery ranks.
-  PyBasis("Basis") wraps Basis, text = shown::<Basis>;
+  PyBasis("Basis") wraps Basis as super::BasisHint, text = shown::<Basis>;
 
   /// The dataset or archive the readings came from.
   #[getter]
@@ -141,29 +226,26 @@ record! {
 
   /// The gallery kind: `'cross-reader'`, `'cross-reader-band'`, `'text'` or `'text-band'`.
   #[getter]
-  fn gallery(&self) -> &'static str {
-    gallery_parts(self.inner.gallery).0
+  fn gallery(&self) -> Choice<GalleryName> {
+    Choice(self.inner.gallery.name().0)
   }
 
   /// The gallery's length band in words, or None when it has none.
   #[getter]
   fn tol(&self) -> Option<u32> {
-    gallery_parts(self.inner.gallery).1
+    self.inner.gallery.name().1
   }
 
   /// A digest of the gallery's spec and every query and candidate, as hex.
   #[getter]
   fn gallery_key(&self) -> String {
-    self.inner.gallery_key.clone()
+    self.inner.gallery_key.to_hex()
   }
 
   /// What counts as a hit: `'one_text'` or `'other_readers'`.
   #[getter]
-  fn positives(&self) -> String {
-    serde_json::to_value(self.inner.positives)
-      .ok()
-      .and_then(|value| value.as_str().map(str::to_owned))
-      .unwrap_or_default()
+  fn positives(&self) -> Choice<Positives> {
+    Choice(self.inner.positives)
   }
 
   /// The queries offered, scored and excluded.
@@ -186,21 +268,14 @@ record! {
 
   /// What was fitted before scoring: `'none'`, `'train_split'` or `'enrollment'`.
   #[getter]
-  fn fit(&self) -> &'static str {
-    match self.inner.fit {
-      FitBasis::None => "none",
-      FitBasis::TrainSplit { .. } => "train_split",
-      FitBasis::Enrollment { .. } => "enrollment",
-    }
+  fn fit(&self) -> Choice<FitKind> {
+    Choice(FitKind::of(&self.inner.fit))
   }
 
   /// What the caller declared the model was trained on: `'declared'` or `'undeclared'`.
   #[getter]
-  fn model_fit(&self) -> &'static str {
-    match self.inner.model {
-      ModelFit::Undeclared => "undeclared",
-      ModelFit::Declared { .. } => "declared",
-    }
+  fn model_fit(&self) -> Choice<ModelFitKind> {
+    Choice(ModelFitKind::of(&self.inner.model))
   }
 
   /// The subjects the model was declared to be trained on, or None when undeclared.
@@ -216,6 +291,45 @@ record! {
   #[getter]
   fn non_finite_candidates(&self) -> usize {
     self.inner.non_finite_candidates
+  }
+
+  /// What the presentation order lets the number mean; None on a text gallery, never presented in an order.
+  ///
+  /// It is `'unrecorded'` when the source records no order, `'partial'` when not every query is position-locked,
+  /// and `'stimulus_and_position_locked'` when every scored query met a positive, and no other candidate, at its own
+  /// presentation place (task and position), so presentation position alone ranks a positive first; set the
+  /// positions with `Readings.with_positions`.
+  ///
+  /// Example:
+  ///     >>> import numpy
+  ///     >>> readings = verdict.Readings.from_names(
+  ///     ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[3, 4, 3, 4]
+  ///     ... ).with_positions([0, 1, 0, 1])
+  ///     >>> embeddings = verdict.Embeddings(numpy.eye(2, dtype=numpy.float32)[[0, 1, 0, 1]], readings, name='toy')
+  ///     >>> basis = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50).top1.basis
+  ///     >>> basis.presentation, basis.position_locked
+  ///     ('stimulus_and_position_locked', 2)
+  #[getter]
+  fn presentation(&self) -> Option<Choice<PresentationOrder>> {
+    self.inner.presentation.map(|presentation| Choice(PresentationOrder::of(presentation)))
+  }
+
+  /// How many scored queries are position-locked; None when no order is recorded, or on a text gallery.
+  ///
+  /// Example:
+  ///     >>> import numpy
+  ///     >>> readings = verdict.Readings.from_names(subject=['A', 'B'], stimulus=[1, 1])
+  ///     >>> embeddings = verdict.Embeddings(numpy.ones((2, 2), dtype=numpy.float32), readings, name='toy')
+  ///     >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50)
+  ///     >>> card.top1.basis.presentation, card.top1.basis.position_locked is None
+  ///     ('unrecorded', True)
+  #[getter]
+  fn position_locked(&self) -> Option<usize> {
+    match self.inner.presentation? {
+      Presentation::Unrecorded => None,
+      Presentation::Locked { queries } => Some(queries),
+      Presentation::Partial { locked, .. } => Some(locked),
+    }
   }
 
   /// How many readings the fit saw, or None when nothing was fitted.
@@ -235,7 +349,7 @@ record! {
   /// It carries its own value, the paired difference to the score and whether the score clears it.
   ///
   /// A score clears a floor when the paired bootstrap interval of the per-query difference lies above 0.
-  PyFloorOutcome("FloorOutcome") wraps FloorOutcome, text = shown::<FloorOutcome>;
+  PyFloorOutcome("FloorOutcome") wraps FloorOutcome as super::FloorOutcomeHint, text = shown::<FloorOutcome>;
 
   /// The floor's name, such as `'length:1'` or `'signature:total'`.
   #[getter]
@@ -271,7 +385,7 @@ record! {
   /// Example:
   ///     >>> 'chance' in str(card['top-1'])
   ///     True
-  PyMetric("Metric") wraps Metric, text = shown::<Metric>;
+  PyMetric("Metric") wraps Metric as super::MetricHint, text = shown::<Metric>;
 
   /// The metric's name: `'top-1'`, `'top-5'`, `'top-10'`, `'mrr'` or `'rank_percentile'`.
   #[getter]

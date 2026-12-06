@@ -1,9 +1,8 @@
 //! A unit's artifact from its source files, each read once: looked up by fingerprint when the store knows it, hashed
 //! in the pass that reads it when not.
 
-use std::io::Read as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use rayon::prelude::*;
 use the_adapter::{IngestError, Job, Source, Unit};
@@ -13,6 +12,10 @@ use tracing::info;
 use super::TARGET;
 use crate::index::SourceRecord;
 use crate::util::box_error;
+
+#[cfg(test)]
+use self::hashing::HASH_PIECE;
+use self::hashing::hash;
 
 /// What the store's fingerprint cache says of one file of a unit, from one look at the file's metadata.
 enum Seen {
@@ -35,6 +38,25 @@ impl Seen {
       Self::Lost { .. } => None,
     }
   }
+}
+
+/// Asks a native parse whether it reads its sources by address
+/// ([`Native::reads_by_address`](the_adapter::Native::reads_by_address)).
+pub(super) type ByAddress<'a> = dyn Fn() -> Result<bool, IngestError> + 'a;
+
+/// What one stage of a unit gives [`from_sources`] beside the unit itself.
+#[derive(Clone, Copy)]
+pub(super) struct Stage<'a> {
+  /// The artifact kind. It names the staging entry while the key is not yet known.
+  pub(super) kind: &'a str,
+  /// The unit's source records in the last pinned source index, if it had any. They are used only if they name the
+  /// unit's files, in the same order.
+  pub(super) previous: Option<&'a [SourceRecord]>,
+  /// The unit's job: a hash that stands in for the parse checks its cancellation and reports its progress.
+  pub(super) job: &'a Job<'a>,
+  /// With the option to hash beside the parse on: whether the parse reads by address. `None` leaves the stage as it
+  /// is.
+  pub(super) beside: Option<&'a ByAddress<'a>>,
 }
 
 // A fingerprint is cached under its file's stamp (path, size, times, inode, device), so a folder mounted again,
@@ -102,10 +124,7 @@ fn seen(
 ///
 /// # Arguments
 ///
-/// * `kind` - the artifact kind. It names the staging entry while the key is not yet known.
-/// * `previous` - the unit's source records in the last pinned source index, if it had any. They are used only if
-///   they name the unit's files, in the same order.
-/// * `job` - the unit's job: a hash that stands in for the parse checks its cancellation and reports its progress.
+/// * `stage` - the artifact kind, the unit's last records, its job, and whether to hash beside the parse.
 ///
 /// # Errors
 ///
@@ -113,20 +132,21 @@ fn seen(
 /// [`StoreError::SourceChanged`] (in [`IngestError::Store`]) if a source changed while it was read,
 /// [`IngestError::Cancelled`] if the job is cancelled while a source is hashed, or [`IngestError::Store`] if the
 /// store fails.
-#[expect(
-  clippy::too_many_arguments,
-  reason = "one call site per stage; a struct would only rename them"
-)]
 pub(super) fn from_sources(
   store: &Store,
   root: &Path,
   unit: &Unit,
-  kind: &str,
-  previous: Option<&[SourceRecord]>,
-  job: &Job<'_>,
+  stage: Stage<'_>,
   recipe: impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError> + Sync,
   produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
 ) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
+  let Stage {
+    kind,
+    previous,
+    job,
+    beside,
+  } = stage;
+
   // A record speaks for its own file only: the same files in the same order, or the records are not used.
   let previous = previous.filter(|records| records.iter().map(|record| &record.path).eq(&unit.files));
 
@@ -160,6 +180,16 @@ pub(super) fn from_sources(
     })?;
 
     return Ok((artifact, outcome, records));
+  }
+
+  // Asked only here, where a fingerprint is unknown, and only with the option on.
+  let beside = match beside {
+    Some(reads_by_address) => reads_by_address()?,
+    None => false,
+  };
+
+  if beside {
+    return hash_beside(store, root, unit, kind, &files, job, &recipe, produce);
   }
 
   let mut records = Vec::with_capacity(files.len());
@@ -278,49 +308,103 @@ fn rehash_unchanged(
   hashed.into_iter().collect::<Result<Vec<_>, _>>().map(Some)
 }
 
-// One buffer of this size per file being hashed, and several units hash at once: a small piece keeps that sum small.
-// It is also the size the store hashes on every core, and a cancellation is seen within one piece.
-/// Bytes hashed between two looks at the cancellation flag (1 MiB): the most one hash holds.
-const HASH_PIECE: usize = 1 << 20;
-
-// The store's own `fingerprint` reads a file to its end without a look at any flag. Read here a piece at a time,
-// the hash stops within one piece of a cancellation, and the progress bar moves as it goes.
-/// The fingerprint and the size of the source at `path`, hashed a piece at a time and recorded in the store's cache.
-///
-/// Each piece is added to `done`, the bytes the unit's hashes read so far, which `job` is told.
+// The parse reads every source plain, by address, while the unknown ones are hashed side by side on the unit's lent
+// pool: each file is read once by the hash and once (in part) by the parse, where a hash in the parse's pass reads
+// the gaps in order and the parse much of the file again. A plain read checks nothing, so a file rewritten while the
+// parse read it is caught by its stamp, taken before the reads and again after, and by its cached fingerprint.
+/// [`from_sources`]'s path when the fingerprint of some source is unknown and the parse reads by address: the
+/// sources opened plain, and the unknown ones hashed beside the parse.
 ///
 /// # Errors
 ///
-/// [`IngestError::Cancelled`] if `job` is cancelled, [`IngestError::Io`] if the file cannot be read, and
-/// [`IngestError::Store`] if it cannot be opened or its fingerprint recorded, or it changed while it was hashed.
-fn hash(store: &Store, path: &Path, job: &Job<'_>, done: &AtomicU64) -> Result<(Key, u64), IngestError> {
-  let mut source = store.open_source(path)?;
-  let bytes = source.len();
+/// As [`from_sources`]; [`StoreError::SourceChanged`] (in [`IngestError::Store`]) if a source was rewritten while
+/// it was read.
+#[expect(
+  clippy::too_many_arguments,
+  reason = "the one call site hands over what it already holds; a struct would only rename them"
+)]
+fn hash_beside(
+  store: &Store,
+  root: &Path,
+  unit: &Unit,
+  kind: &str,
+  files: &[Seen],
+  job: &Job<'_>,
+  recipe: &(impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError> + Sync),
+  produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
+) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
+  let hint = format!("{kind}/{}", unit.name);
+  let mut records = Vec::with_capacity(files.len());
 
-  // No larger than the file: a short file gets a short buffer.
-  let mut buffer = vec![0_u8; piece_len(bytes)];
+  let (artifact, outcome) = store.create_keyed_after(&hint, Determinism::Exact, |dir| {
+    let unknown: Vec<usize> = (0..files.len()).filter(|&at| files[at].known().is_none()).collect();
+    let path = |at: usize| root.join(&unit.files[at]);
 
-  loop {
-    job.check()?;
+    let before = unknown
+      .iter()
+      .map(|&at| stamp(&path(at)))
+      .collect::<Result<Vec<_>, _>>()
+      .map_err(box_error)?;
 
-    let read = match source.read(&mut buffer) {
-      Ok(0) => break,
-      Ok(read) => read,
-      Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-      Err(error) => return Err(IngestError::io(path, error)),
-    };
+    let mut sources = open_sources(store, root, unit, |_| true).map_err(box_error)?;
+    let done = AtomicU64::new(0);
 
-    let total = done.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
-    job.progress(total);
-  }
+    let (entries, hashed) = rayon::join(
+      || produce(&mut sources, dir),
+      || {
+        unknown
+          .par_iter()
+          .map(|&at| hash(store, &path(at), job, &done))
+          .collect::<Vec<_>>()
+      },
+    );
 
-  Ok((source.finish()?, bytes))
+    drop(sources);
+
+    let entries = entries.map_err(box_error)?;
+    let mut hashed = hashed.into_iter();
+
+    for (at, file) in files.iter().enumerate() {
+      let record = if let Some(record) = file.known() {
+        record.clone()
+      } else {
+        let (blake3, bytes) = hashed.next().ok_or("a source was not hashed")?.map_err(box_error)?;
+
+        SourceRecord {
+          path: unit.files[at].clone(),
+          blake3,
+          bytes,
+        }
+      };
+
+      records.push(record);
+    }
+
+    for (&at, before) in unknown.iter().zip(before) {
+      if stamp(&path(at)).map_err(box_error)? != before {
+        return Err(box_error(IngestError::from(StoreError::SourceChanged(path(at)))));
+      }
+    }
+
+    for record in &records {
+      unchanged(store, root, record).map_err(box_error)?;
+    }
+
+    Ok((recipe(&records).map_err(box_error)?, entries))
+  })?;
+
+  Ok((artifact, outcome, records))
 }
 
-/// The length of the buffer a file of `bytes` bytes is hashed through: one piece, or the whole file if it is shorter
-/// (and never empty, so a file that grew is still read to its end).
-fn piece_len(bytes: u64) -> usize {
-  usize::try_from(bytes).map_or(HASH_PIECE, |bytes| bytes.clamp(1, HASH_PIECE))
+/// A file's size and modification time: what a write changes.
+///
+/// # Errors
+///
+/// [`IngestError::Io`] if its metadata cannot be read.
+fn stamp(path: &Path) -> Result<(u64, Option<std::time::SystemTime>), IngestError> {
+  let meta = std::fs::metadata(path).map_err(|error| IngestError::io(path, error))?;
+
+  Ok((meta.len(), meta.modified().ok()))
 }
 
 // The stamp a cached fingerprint is held under covers the file's size, times and inode, so a rewrite between the
@@ -360,219 +444,6 @@ fn open_sources(
     .collect()
 }
 
+mod hashing;
 #[cfg(test)]
-mod tests {
-  use std::fs;
-  use std::sync::atomic::{AtomicU64, Ordering};
-
-  use the_adapter::{IngestError, Job, Unit};
-  use the_store::{Cancel, Determinism, Key, Recipe, Store, producer};
-
-  use super::{HASH_PIECE, Seen, hash, piece_len, rehash_unchanged, seen};
-  use crate::index::SourceRecord;
-
-  /// The result of a test that may fail on its way.
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-  /// A recipe keyed by the sources' fingerprints alone.
-  fn recipe(sources: &[SourceRecord]) -> Recipe {
-    Recipe::new("test.rehash", producer!("the-ingest/test-rehash", 1))
-      .inputs(sources.iter().map(|source| source.blake3))
-  }
-
-  /// A unit of the one file `S1.bin`.
-  fn unit() -> Unit {
-    Unit {
-      name: "S1".to_owned(),
-      subject: "S1".to_owned(),
-      session: None,
-      task: None,
-      files: vec!["S1.bin".to_owned()],
-      bytes: 0,
-    }
-  }
-
-  #[test]
-  fn a_hash_that_stands_in_for_a_parse_stops_at_a_cancellation_and_reports_its_progress() -> TestResult {
-    let work = tempfile::tempdir()?;
-    let store = Store::open(work.path().join("store"))?;
-    let root = work.path().join("source");
-    fs::create_dir_all(&root)?;
-
-    // More than one piece, so the hash looks at the flag more than once.
-    let bytes: Vec<u8> = (0..HASH_PIECE + 10)
-      .map(|i| u8::try_from(i % 251).unwrap_or(0))
-      .collect();
-
-    fs::write(root.join("S1.bin"), &bytes)?;
-
-    // As the last build left it: its record, and the artifact that record names. The fingerprint is not cached.
-    let previous = [SourceRecord {
-      path: "S1.bin".to_owned(),
-      blake3: Key::from(blake3::hash(&bytes)),
-      bytes: bytes.len() as u64,
-    }];
-
-    store.get_or_create(&recipe(&previous), Determinism::Exact, |dir| {
-      Ok(fs::write(dir.join("out"), b"made")?)
-    })?;
-
-    let lost = [seen(&store, &root.join("S1.bin"), "S1.bin", 0, Some(&previous))?];
-
-    assert!(
-      matches!(&lost[0], Seen::Lost { expected: Some(key), bytes: size } if *key == previous[0].blake3 && *size == bytes.len() as u64),
-      "a file of the recorded size is expected to hold the recorded bytes"
-    );
-
-    let keyed = |sources: &[SourceRecord]| Ok(recipe(sources));
-    let reported = AtomicU64::new(0);
-    let progress = |total: u64| reported.store(total, Ordering::Relaxed);
-
-    let cancel = Cancel::new();
-    cancel.cancel();
-
-    let stopped = rehash_unchanged(&store, &root, &unit(), &lost, &keyed, &Job::new(&cancel, &progress));
-
-    assert!(matches!(stopped, Err(IngestError::Cancelled)), "{stopped:?}");
-    assert_eq!(reported.load(Ordering::Relaxed), 0, "nothing was hashed");
-    assert_eq!(store.cached_fingerprint(root.join("S1.bin"))?, None);
-
-    let live = Cancel::new();
-    let records = rehash_unchanged(&store, &root, &unit(), &lost, &keyed, &Job::new(&live, &progress))?;
-
-    assert_eq!(records.as_deref(), Some(&previous[..]));
-
-    assert_eq!(
-      reported.load(Ordering::Relaxed),
-      bytes.len() as u64,
-      "every byte hashed was reported"
-    );
-
-    assert_eq!(store.cached_fingerprint(root.join("S1.bin"))?, Some(previous[0].blake3));
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_hash_holds_one_piece_at_most_and_less_for_a_short_file() -> TestResult {
-    assert_eq!(
-      piece_len(0),
-      1,
-      "an empty file still gets a buffer, so one that grew is read to its end"
-    );
-    assert_eq!(piece_len(13), 13);
-    assert_eq!(piece_len(HASH_PIECE as u64), HASH_PIECE);
-    assert_eq!(
-      piece_len(64 * HASH_PIECE as u64),
-      HASH_PIECE,
-      "never more than one piece"
-    );
-    assert_eq!(piece_len(u64::MAX), HASH_PIECE);
-    assert_eq!(HASH_PIECE, 1 << 20, "ten units hashing at once hold ten of these");
-
-    // Whatever the buffer, the fingerprint is the file's: empty, shorter than a piece, a piece, and several pieces
-    // with a short one last.
-    let work = tempfile::tempdir()?;
-    let store = Store::open(work.path().join("store"))?;
-    let cancel = Cancel::new();
-    let job = Job::new(&cancel, &|_| {});
-
-    for len in [0, 13, HASH_PIECE, 3 * HASH_PIECE + 7] {
-      let bytes: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap_or(0)).collect();
-      let path = work.path().join(format!("{len}.bin"));
-      fs::write(&path, &bytes)?;
-
-      let done = AtomicU64::new(0);
-      let (key, size) = hash(&store, &path, &job, &done)?;
-
-      assert_eq!(
-        (key, size),
-        (Key::from(blake3::hash(&bytes)), len as u64),
-        "{len} bytes"
-      );
-      assert_eq!(done.load(Ordering::Relaxed), len as u64, "{len} bytes");
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_file_is_hashed_in_place_of_a_parse_only_when_the_store_holds_what_its_expected_bytes_give() -> TestResult {
-    let work = tempfile::tempdir()?;
-    let store = Store::open(work.path().join("store"))?;
-    let root = work.path().join("source");
-    fs::create_dir_all(&root)?;
-
-    let path = root.join("S1.bin");
-    fs::write(&path, b"the recording")?;
-
-    let key = Key::from(blake3::hash(b"the recording"));
-    let keyed = |sources: &[SourceRecord]| Ok(recipe(sources));
-    let cancel = Cancel::new();
-    let job = Job::new(&cancel, &|_| {});
-
-    // Never seen and in no index: nothing says what its bytes are, so nothing is hashed here.
-    let unseen = [seen(&store, &path, "S1.bin", 0, None)?];
-
-    assert!(matches!(
-      unseen[0],
-      Seen::Lost {
-        expected: None,
-        bytes: 13
-      }
-    ));
-    assert_eq!(rehash_unchanged(&store, &root, &unit(), &unseen, &keyed, &job)?, None);
-    assert_eq!(store.cached_fingerprint(&path)?, None, "the file was not read");
-
-    // An index of another size says nothing about this file either.
-    let other_size = [SourceRecord {
-      path: "S1.bin".to_owned(),
-      blake3: key,
-      bytes: 14,
-    }];
-
-    let mismatched = [seen(&store, &path, "S1.bin", 0, Some(&other_size))?];
-
-    assert!(matches!(mismatched[0], Seen::Lost { expected: None, .. }));
-
-    // Fingerprinted, then put back as a restore leaves it: the same bytes and modification time, another inode.
-    assert_eq!(store.fingerprint(&path)?, key);
-
-    let modified = fs::metadata(&path)?.modified()?;
-    let copy = root.join("S1.copy");
-    fs::write(&copy, b"the recording")?;
-    fs::File::options().write(true).open(&copy)?.set_modified(modified)?;
-    fs::rename(&copy, &path)?;
-
-    let touched = [seen(&store, &path, "S1.bin", 0, None)?];
-
-    assert!(
-      matches!(touched[0], Seen::Lost { expected: Some(expected), bytes: 13 } if expected == key),
-      "the cache's own record says what the bytes most likely are, with no index"
-    );
-
-    // The store does not hold the artifact those bytes give: a hash would be a second read before the parse.
-    assert_eq!(rehash_unchanged(&store, &root, &unit(), &touched, &keyed, &job)?, None);
-    assert_eq!(store.cached_fingerprint(&path)?, None, "the file was not read");
-
-    // Once it does, the file is hashed and its record comes back.
-    let record = SourceRecord {
-      path: "S1.bin".to_owned(),
-      blake3: key,
-      bytes: 13,
-    };
-
-    store.get_or_create(&recipe(std::slice::from_ref(&record)), Determinism::Exact, |dir| {
-      Ok(fs::write(dir.join("out"), b"made")?)
-    })?;
-
-    assert_eq!(
-      rehash_unchanged(&store, &root, &unit(), &touched, &keyed, &job)?,
-      Some(vec![record])
-    );
-
-    assert_eq!(store.cached_fingerprint(&path)?, Some(key));
-
-    Ok(())
-  }
-}
+mod tests;

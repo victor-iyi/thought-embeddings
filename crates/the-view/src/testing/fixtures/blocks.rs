@@ -2,7 +2,8 @@
 //! one trial outside its block.
 
 use the_ir::{
-  ChannelKind, Event, EventId, EventKind, FeatureSpec, IrError, Level, Paradigm, SignalForm, StreamKind, Unit,
+  ChannelKind, DatasetId, Event, EventId, EventKind, FeatureSpec, IrError, Level, Paradigm, SignalForm, StreamKind,
+  Unit,
 };
 use the_store::{Key, Store};
 
@@ -23,6 +24,9 @@ use crate::testing::build::{card, id, montage, publish, samples};
 /// [`IrError`] if anything cannot be written or published.
 pub fn blocks(store: &Store, id: &str) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let feature = FeatureSpec {
     name: "rt".into(),

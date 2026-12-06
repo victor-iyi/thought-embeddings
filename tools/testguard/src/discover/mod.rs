@@ -38,39 +38,128 @@ pub struct Discovery {
   pub programs: Vec<PathBuf>,
 }
 
+/// What a cargo message is about, as its `reason` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Reason {
+  /// An artifact was built: the one reason that names executables.
+  CompilerArtifact,
+  /// Any other message (diagnostics, build scripts, the end of the build).
+  #[serde(other)]
+  Other,
+}
+
+/// The kind of a cargo target, as a message's `target.kind` lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CargoKind {
+  /// A library, in cargo's default form.
+  Lib,
+  /// A Rust library.
+  Rlib,
+  /// A procedural macro.
+  ProcMacro,
+  /// A C dynamic library.
+  Cdylib,
+  /// A Rust dynamic library.
+  Dylib,
+  /// A binary.
+  Bin,
+  /// A benchmark.
+  Bench,
+  /// An example.
+  Example,
+  /// Any other kind (an integration test, a build script, a static library).
+  #[serde(other)]
+  Other,
+}
+
+impl CargoKind {
+  /// Whether a target of this kind is a library, whose tests are filed under `lib`.
+  const fn is_library(self) -> bool {
+    matches!(
+      self,
+      Self::Lib | Self::Rlib | Self::ProcMacro | Self::Cdylib | Self::Dylib
+    )
+  }
+}
+
 /// A cargo message line, with only the fields this reads.
 #[derive(Deserialize)]
-struct Message {
+pub(crate) struct Message {
   /// What the message is about; test executables come in `compiler-artifact` messages.
-  reason: String,
+  pub(crate) reason: Reason,
   /// The package, in cargo's id format.
   #[serde(default)]
-  package_id: String,
+  pub(crate) package_id: String,
   /// The target the artifact was built from.
-  target: Option<Target>,
+  pub(crate) target: Option<Target>,
   /// The package's manifest.
   #[serde(default)]
-  manifest_path: String,
+  pub(crate) manifest_path: String,
   /// The executable, for an artifact that is one.
-  executable: Option<String>,
+  pub(crate) executable: Option<String>,
   /// The profile the artifact was built with.
-  profile: Option<Profile>,
+  pub(crate) profile: Option<Profile>,
+  /// The diagnostic, for a `compiler-message`.
+  #[serde(rename = "message")]
+  pub(crate) diagnostic: Option<Diagnostic>,
+}
+
+/// The `message` of a `compiler-message`: a diagnostic, as rustc renders it.
+#[derive(Deserialize)]
+pub(crate) struct Diagnostic {
+  /// How bad it is.
+  pub(crate) level: Level,
+  /// The diagnostic as rustc would print it without JSON.
+  pub(crate) rendered: Option<String>,
 }
 
 /// The `target` of a cargo message.
 #[derive(Deserialize)]
-struct Target {
+pub(crate) struct Target {
   /// The target's name.
-  name: String,
-  /// Its kinds (`lib`, `bin`, `test`, `bench`, ...).
-  kind: Vec<String>,
+  pub(crate) name: String,
+  /// Its kinds (`lib`, `bin`, `test`, `bench`, `example`, ...).
+  pub(crate) kind: Vec<CargoKind>,
 }
 
 /// The `profile` of a cargo message.
 #[derive(Deserialize)]
-struct Profile {
+pub(crate) struct Profile {
   /// Whether the artifact is a test harness build.
-  test: bool,
+  pub(crate) test: bool,
+}
+
+/// The level of a diagnostic: what a failed build must show, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) enum Level {
+  /// An error.
+  #[serde(rename = "error")]
+  Error,
+  /// A compiler crash.
+  #[serde(rename = "error: internal compiler error")]
+  Ice,
+  /// A warning, a note, help.
+  #[serde(other)]
+  Other,
+}
+
+/// The cargo message lines in `stdout`; lines that are not messages are skipped.
+pub(crate) fn messages(stdout: &str) -> impl Iterator<Item = Message> {
+  stdout
+    .lines()
+    .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+}
+
+/// The rendered errors among cargo's JSON message lines, joined: with `--message-format=json` rustc writes them to
+/// standard output, so a failed build would otherwise say only how many there were.
+pub(crate) fn rendered_errors(stdout: &str) -> String {
+  messages(stdout)
+    .filter_map(|message| message.diagnostic)
+    .filter(|diagnostic| diagnostic.level != Level::Other)
+    .filter_map(|diagnostic| diagnostic.rendered)
+    .collect()
 }
 
 /// Splits the arguments after `--` into those for `cargo test` and those for each test binary: at the first `--`.
@@ -82,6 +171,11 @@ pub fn split_arguments(arguments: &[String]) -> (&[String], &[String]) {
   }
 }
 
+/// The cargo to run: `CARGO` when the environment names one, else `cargo` from the path.
+pub(crate) fn cargo() -> std::ffi::OsString {
+  std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
 /// Builds the tests with `cargo test --no-run` and returns every test executable, in a stable order, with the other
 /// executables the build made.
 ///
@@ -91,9 +185,7 @@ pub fn split_arguments(arguments: &[String]) -> (&[String], &[String]) {
 ///
 /// [`GuardError::Spawn`] if cargo cannot start, [`GuardError::Cargo`] if it fails to build.
 pub fn discover(cargo_arguments: &[String]) -> Result<Discovery, GuardError> {
-  let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-
-  let output = Command::new(&cargo)
+  let output = Command::new(cargo())
     .args(["test", "--no-run", "--message-format=json"])
     .args(cargo_arguments)
     .stdin(Stdio::null())
@@ -103,7 +195,8 @@ pub fn discover(cargo_arguments: &[String]) -> Result<Discovery, GuardError> {
 
   if !output.status.success() {
     return Err(GuardError::Cargo(format!(
-      "`cargo test --no-run` failed with {}",
+      "{}`cargo test --no-run` failed with {}",
+      rendered_errors(&String::from_utf8_lossy(&output.stdout)),
       output.status
     )));
   }
@@ -123,7 +216,7 @@ pub fn parse_programs(stdout: &str) -> Vec<PathBuf> {
     .lines()
     .filter_map(|line| serde_json::from_str::<Message>(line).ok())
     .filter(|message| {
-      message.reason == "compiler-artifact" && !message.profile.as_ref().is_some_and(|profile| profile.test)
+      message.reason == Reason::CompilerArtifact && !message.profile.as_ref().is_some_and(|profile| profile.test)
     })
     .filter_map(|message| message.executable)
     .map(PathBuf::from)
@@ -145,7 +238,7 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
     .lines()
     .filter_map(|line| serde_json::from_str::<Message>(line).ok())
   {
-    if message.reason != "compiler-artifact" || !message.profile.is_some_and(|profile| profile.test) {
+    if message.reason != Reason::CompilerArtifact || !message.profile.is_some_and(|profile| profile.test) {
       continue;
     }
 
@@ -158,10 +251,7 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
       continue;
     }
 
-    let manifest_dir = PathBuf::from(&message.manifest_path)
-      .parent()
-      .map(PathBuf::from)
-      .unwrap_or_default();
+    let manifest_dir = manifest_dir(&message.manifest_path);
 
     binaries.push(TestBinary {
       package: package_name(&message.package_id),
@@ -176,11 +266,16 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
   binaries
 }
 
+/// The folder of a package's manifest, which is the working directory cargo gives its tests and examples.
+pub(crate) fn manifest_dir(manifest_path: &str) -> PathBuf {
+  PathBuf::from(manifest_path).parent().map_or_default(PathBuf::from)
+}
+
 /// The package name in a cargo package id, in either of cargo's formats.
 ///
 /// `path+file:///x/the-store#0.1.0` names the package by its folder; `registry+...#serde@1.0.0` and the older
 /// `the-store 0.1.0 (path+file:///x)` name it outright.
-fn package_name(id: &str) -> String {
+pub(crate) fn package_name(id: &str) -> String {
   if let Some((location, fragment)) = id.split_once('#') {
     return match fragment.split_once('@') {
       Some((name, _)) => name.to_owned(),
@@ -197,14 +292,14 @@ fn package_name(id: &str) -> String {
 /// The target part of a budget key: `lib` for a library, `bin/<name>` for a binary, `bench/<name>` for a benchmark, the
 /// name otherwise.
 fn target_name(target: &Target) -> String {
-  let has = |kind: &str| target.kind.iter().any(|candidate| candidate == kind);
+  let has = |kind: CargoKind| target.kind.contains(&kind);
 
-  if has("bin") {
+  if has(CargoKind::Bin) {
     format!("bin/{}", target.name)
-  } else if has("bench") {
+  } else if has(CargoKind::Bench) {
     // A benchmark may share its name with an integration test.
     format!("bench/{}", target.name)
-  } else if has("lib") || has("rlib") || has("proc-macro") || has("cdylib") || has("dylib") {
+  } else if target.kind.iter().any(|kind| kind.is_library()) {
     "lib".to_owned()
   } else {
     target.name.clone()

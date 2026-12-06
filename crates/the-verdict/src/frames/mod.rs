@@ -1,11 +1,22 @@
-//! [`FrameReadings`]: the readings of a view's frame, and the queries and gallery a fold of it selects.
+//! [`FrameReadings`]: the readings of a view's frame, and the queries and gallery a fold of it selects; one reading
+//! per unit ([`UnitReadings`]) and what gaze alone says about each ([`GazeFeatures`]).
 
-use std::collections::BTreeSet;
+mod gaze;
+mod units;
+
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 use the_view::{Frame, Role, View};
 
+pub use gaze::{
+  GAZE_SLOTS, GAZE_SUMMARIES, GAZE_WIDTH, GazeFeatures, gaze_features, gaze_features_from, has_gaze_route,
+};
+pub use units::UnitReadings;
+pub(crate) use units::unit_readings_of;
+
+use crate::readings::UNKNOWN_POSITION;
 use crate::{ReadingColumns, Readings, VerdictError};
 
 /// The readings of a frame, with the epoch row each came from and the role its fold gave it.
@@ -64,8 +75,11 @@ pub struct Selection {
 impl Readings {
   /// The readings of `frame`, over the recordings `view` selects.
   ///
-  /// The stimulus of an epoch is the content id of its group event's text (0 when it has none), and its length the
-  /// word count of that sentence (0, unknown, for a trial or any group that is not a sentence).
+  /// The stimulus of an epoch is the content id of its group event's text (0 when it has none), its length the word
+  /// count of that sentence (0, unknown, for a trial or any group that is not a sentence), and its presentation
+  /// position the ordinal of its outermost event ([`RecordingEpochs::presentation`]).
+  ///
+  /// [`RecordingEpochs::presentation`]: the_view::RecordingEpochs::presentation
   ///
   /// # Errors
   ///
@@ -76,23 +90,11 @@ impl Readings {
   pub fn from_frame(view: &View, frame: &Frame, cancel: &Cancel) -> Result<FrameReadings, VerdictError> {
     let epochs = frame.epochs();
 
-    if epochs.dataset() != view.key() {
-      return Err(VerdictError::Readings(format!(
-        "the frame was made over dataset index {}, not {}",
-        epochs.dataset(),
-        view.key()
-      )));
-    }
+    check_dataset(view, frame)?;
 
     let index = view.dataset().index();
     let recordings = epochs.recordings();
-
-    let tasks: Vec<String> = recordings
-      .iter()
-      .map(|recording| index.recordings[recording.position()].id.task.clone())
-      .collect::<BTreeSet<_>>()
-      .into_iter()
-      .collect();
+    let tasks = task_names(view, frame);
 
     let mut columns = ReadingColumns {
       subjects: frame.subjects().to_vec(),
@@ -103,22 +105,19 @@ impl Readings {
 
     let mut rows = Vec::new();
     let mut roles = Vec::new();
+    let mut positions = Vec::new();
 
-    // One recording at a time: the work per epoch is a few lookups, and each recording's word-count pass is
-    // already parallel on the caller's pool.
+    // One recording at a time: the work per epoch is a few lookups, and each recording's word-count and position
+    // passes are already parallel on the caller's pool.
     for recording in &recordings {
       cancel.check()?;
 
       let counts = recording.word_counts()?;
+      let presented = recording.presentation()?;
       let task = &index.recordings[recording.position()].id.task;
       let position = to_u32(recording.position(), "a recording position")?;
 
-      // Sorted and found in `tasks` by construction; a miss is a corrupt index, never a reading to skip.
-      let task = columns
-        .tasks
-        .binary_search(task)
-        .map_err(|_| VerdictError::Readings(format!("the task `{task}` is missing from the frame's tasks")))
-        .and_then(|at| to_u32(at, "a task row"))?;
+      let task = task_row(&columns.tasks, task)?;
 
       for epoch in 0..recording.len() {
         let row = to_u32(recording.row(epoch), "an epoch row")?;
@@ -136,13 +135,14 @@ impl Readings {
           recordings.push(position);
         }
 
+        positions.push(presented.get(epoch).copied().flatten().unwrap_or(UNKNOWN_POSITION));
         rows.push(row);
         roles.push(frame.role_of(row));
       }
     }
 
     Ok(FrameReadings {
-      readings: Readings::new(columns)?,
+      readings: Readings::new(columns)?.with_positions(positions)?,
       rows,
       roles,
     })
@@ -152,6 +152,75 @@ impl Readings {
 /// `value` as a u32, or an error naming `what`: a reading is never skipped because its row does not fit.
 fn to_u32(value: usize, what: &str) -> Result<u32, VerdictError> {
   u32::try_from(value).map_err(|_| VerdictError::Readings(format!("{what} ({value}) does not fit a 32-bit row")))
+}
+
+/// Refuses a frame made over another dataset than `view`'s.
+fn check_dataset(view: &View, frame: &Frame) -> Result<(), VerdictError> {
+  let epochs = frame.epochs();
+
+  if epochs.dataset() == view.key() {
+    return Ok(());
+  }
+
+  Err(VerdictError::Readings(format!(
+    "the frame was made over dataset index {}, not {}",
+    epochs.dataset(),
+    view.key()
+  )))
+}
+
+/// The tasks of the recordings `frame` reads, sorted, without repeats: a reading's task is a row of this list.
+fn task_names(view: &View, frame: &Frame) -> Vec<String> {
+  let index = view.dataset().index();
+
+  frame
+    .epochs()
+    .recordings()
+    .iter()
+    .map(|recording| index.recordings[recording.position()].id.task.to_string())
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect()
+}
+
+/// Computes each recording's word counts once, one recording at a time, before a parallel pass reads them.
+///
+/// A recording's counts are made by a parallel pass of their own and then kept; asked for first from inside a
+/// parallel pass over units, several threads could each make the same recording's counts before one is kept. A
+/// recording whose counts are already kept costs one lookup here.
+fn count_words(frame: &Frame, cancel: &Cancel) -> Result<(), VerdictError> {
+  for recording in frame.epochs().recordings() {
+    cancel.check()?;
+    recording.word_counts()?;
+  }
+
+  Ok(())
+}
+
+/// Each recording's epoch positions ([`RecordingEpochs::presentation`]), by the recording's position in the dataset
+/// index, one recording at a time (each pass is parallel on its own).
+///
+/// [`RecordingEpochs::presentation`]: the_view::RecordingEpochs::presentation
+fn presentations(frame: &Frame, cancel: &Cancel) -> Result<HashMap<usize, Vec<Option<u32>>>, VerdictError> {
+  let recordings = frame.epochs().recordings();
+  let mut found = HashMap::with_capacity(recordings.len());
+
+  for recording in recordings {
+    cancel.check()?;
+    found.insert(recording.position(), recording.presentation()?);
+  }
+
+  Ok(found)
+}
+
+/// The row of `task` in the sorted `tasks`.
+///
+/// Every task is found by construction; a miss is a corrupt index, never a reading to skip.
+fn task_row(tasks: &[String], task: &str) -> Result<u32, VerdictError> {
+  tasks
+    .binary_search_by(|known| known.as_str().cmp(task))
+    .map_err(|_| VerdictError::Readings(format!("the task `{task}` is missing from the frame's tasks")))
+    .and_then(|at| to_u32(at, "a task row"))
 }
 
 impl FrameReadings {

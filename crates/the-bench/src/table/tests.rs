@@ -112,6 +112,7 @@ fn the_comparison_cell_gives_the_verdict_then_any_heap_change() {
     verdict,
     peak_bytes,
     allocations,
+    ops: None,
   };
 
   assert_eq!(
@@ -208,6 +209,28 @@ fn the_table_has_a_machine_line_a_header_and_one_aligned_row_per_benchmark() {
 }
 
 #[test]
+fn the_machine_line_names_the_accelerator_after_the_cores_and_only_when_there_is_one() {
+  let cpu = crate::testing::machine();
+  let mut gpu = cpu.clone();
+  gpu.accelerator = Some(crate::machine::Accelerator {
+    backend: the::compute::Backend::Metal,
+    name: "Apple M5".to_owned(),
+    memory_bytes: 0,
+    driver: None,
+  });
+
+  assert_eq!(
+    headline(&cpu),
+    "macos aarch64 · Apple M5 · 10 cores · 24.0 GiB · release · the 0.1.0",
+    "a report without a device prints the line it always did"
+  );
+  assert_eq!(
+    headline(&gpu),
+    "macos aarch64 · Apple M5 · 10 cores · metal Apple M5 · 24.0 GiB · release · the 0.1.0"
+  );
+}
+
+#[test]
 fn what_changed_since_the_previous_report_follows_its_date() {
   let previous = report("store", 1_794_268_800_000, vec![measurement("a/b", 100.0, 1.0)]);
   let mut current = report("store", 1_794_355_200_000, vec![measurement("a/b", 100.0, 1.0)]);
@@ -287,6 +310,7 @@ fn a_process_benchmark_adds_the_max_rss_and_cpu_time_columns() {
       max_rss_bytes: 3 << 30,
       user_ns: 40_000_000_000,
       system_ns: 2_500_000_000,
+      block_reads: 0,
     }),
     ..measurement("corpus/build", 12e9, 0.0)
   };
@@ -422,7 +446,77 @@ fn a_change_too_few_samples_can_judge_is_shown_but_not_called_faster_or_slower()
     verdict: Verdict::NotJudged,
     peak_bytes: Some(0),
     allocations: Some(0),
+    ops: None,
   };
 
   assert_eq!(versus(Some(&delta), true), "+12% (too few samples: not judged)");
+}
+
+/// A measurement of `name` that counted `count` operations of `what`, give or take `range`.
+fn counting(name: &str, what: &str, count: u64, range: u64) -> Measurement {
+  Measurement {
+    ops: Some(crate::measure::Ops {
+      what: what.to_owned(),
+      count,
+      range,
+    }),
+    ..measurement(name, 1e6, 0.0)
+  }
+}
+
+#[test]
+fn the_ops_column_shows_only_when_a_row_has_ops() {
+  let without = render(&lone_run(report("store", 1, vec![measurement("a/plain", 1e6, 0.0)])));
+
+  assert!(!without.contains("ops"), "{without}");
+
+  let rows = vec![
+    counting("a/exact", "tier calls", 66, 0),
+    counting("a/varies", "tier calls", 3, 2),
+    measurement("a/plain", 1e6, 0.0),
+  ];
+
+  let with = render(&lone_run(report("store", 1, rows)));
+  let lines: Vec<&str> = with.lines().collect();
+
+  assert!(lines[1].contains("allocations   ops   "), "{with}");
+  assert!(lines[2].contains("66 tier calls"), "{with}");
+  assert!(lines[3].contains("3 to 5 tier calls"), "{with}");
+  assert!(lines[4].contains("   -   "), "{with}");
+  assert!(
+    with.contains("ops: what one iteration asked of a counted probe, exact"),
+    "{with}"
+  );
+}
+
+#[test]
+fn the_comparison_cell_names_the_unit_of_an_ops_change() {
+  let delta = |ops| Delta {
+    name: "a/b".to_owned(),
+    change: 0.0,
+    noise: 0.03,
+    verdict: Verdict::Same,
+    peak_bytes: Some(0),
+    allocations: Some(0),
+    ops,
+  };
+
+  let now = counting("a/b", "tier calls", 69, 0);
+
+  assert_eq!(comparison(&now, Some(&delta(Some(3))), true), "same; tier calls +3");
+  assert_eq!(
+    comparison(&now, Some(&delta(Some(-1_204))), true),
+    "same; tier calls -1,204"
+  );
+  assert_eq!(
+    comparison(&now, Some(&delta(Some(0))), true),
+    "same",
+    "no change beyond the ranges"
+  );
+  assert_eq!(comparison(&now, Some(&delta(None)), true), "same", "nothing to compare");
+  assert_eq!(
+    comparison(&measurement("a/b", 1e6, 0.0), Some(&delta(Some(3))), true),
+    "same"
+  );
+  assert_eq!(comparison(&now, None, true), "new");
 }

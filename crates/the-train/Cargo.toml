@@ -7,10 +7,47 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# The backend features of `the-nn`, forwarded.
+metal = ["the-nn/metal"]
+cuda = ["the-nn/cuda"]
+rocm = ["the-nn/rocm"]
+vulkan = ["the-nn/vulkan"]
+# Exposes `testing`: `Counter`, `Bandit` and `HashedText`, the synthetic runs of `the-runs`, and the demo catalogue's
+# datasets, which the view crate's `testing` builds.
+testing = ["the-runs/testing", "the-view/testing"]
+
 [dependencies]
 the-store.workspace = true
+# The async runtime: the tier's lookups are waited for on it while the calling thread pushes.
+the-io.workspace = true
+the-ir.workspace = true
 the-view.workspace = true
+the-verdict.workspace = true
+the-compute.workspace = true
 the-nn.workspace = true
+the-runs.workspace = true
+burn.workspace = true
+rayon.workspace = true
+serde.workspace = true
+# `raw_value`: a recipe's slots and the scorecards a run records are kept as the JSON they were written as.
+serde_json = { workspace = true, features = ["raw_value"] }
+# `display`: a run writes its `recipe.toml`; the workspace line keeps `toml` read-only for the rest.
+toml = { workspace = true, features = ["display"] }
+blake3.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The crate's own tests use the helpers behind `testing`.
+the-train = { workspace = true, features = ["testing"] }
+# The tests train on the synthetic datasets behind the view crate's `testing` feature.
+the-view = { workspace = true, features = ["testing"] }
+# The oracle the training program is checked against.
+the-kernels.workspace = true
+# The export test reads each file it writes with the formats crate's own readers, the ONNX graph included.
+the-formats.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

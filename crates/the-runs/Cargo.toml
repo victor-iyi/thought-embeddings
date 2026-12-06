@@ -1,0 +1,31 @@
+[package]
+name = "the-runs"
+description = "What a run is on disk: events, journal, segments, control, listing, retention, upload and claims"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Exposes `testing`: one synthetic run, or a plan of runs, written through the crate's own writers. No trainer.
+testing = []
+
+[dependencies]
+the-store.workspace = true
+serde.workspace = true
+# `raw_value`: events and scorecards are kept as the JSON they arrived as (`Box<RawValue>`).
+serde_json = { workspace = true, features = ["raw_value"] }
+blake3.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The crate's own tests use the synthetic runs behind `testing`.
+the-runs = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

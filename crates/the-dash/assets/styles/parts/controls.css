@@ -1,0 +1,424 @@
+/* Parts: panels, the page's columns and sections, answers, headline numbers, label and value rows, buttons,
+   popovers, segmented controls and tabs. */
+
+/* ---------------------------------------------------------------- panels and controls */
+
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--ease), border-color var(--ease);
+}
+
+.panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+
+.panel > .stack,
+.panel > div {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .panel {
+    padding: var(--space-3) var(--space-4) var(--space-4);
+  }
+}
+
+/* A panel's answer: the one line that answers its question, before any detail. */
+.answer {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.answer .icon {
+  width: 0.8em;
+  height: 0.8em;
+}
+
+.answer-sub {
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The headline number of a card: a value, its unit, and what it is. */
+.stat {
+  display: grid;
+  gap: 2px;
+}
+
+.stat .stat-value {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-strong);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.stat .stat-label {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Label and value rows: the labels form one column, the values another, on one baseline. */
+.fact {
+  display: grid;
+  grid-template-columns: minmax(8em, 38%) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: var(--text-sm);
+}
+
+.fact > .fact-label {
+  color: var(--text-muted);
+}
+
+.fact > .fact-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A chip that holds a value (a time, a path) wraps inside its column rather than run past it. */
+.fact > .fact-value .chip {
+  white-space: normal;
+}
+
+.facts {
+  display: grid;
+  gap: 0;
+}
+
+.facts > h3 {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.facts > h3:first-child {
+  margin-top: 0;
+}
+
+.facts + .facts {
+  margin-top: var(--space-2);
+}
+
+.grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+}
+
+.grid.two {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.stack.tight {
+  gap: var(--space-2);
+}
+
+.stack.close {
+  gap: var(--space-1);
+}
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-5);
+}
+
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.section > h2 {
+  font-size: var(--text-lg);
+}
+
+.lede {
+  max-width: 72ch;
+  color: var(--text-muted);
+}
+
+.list-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.list-rows > li:first-child {
+  padding-top: 0;
+}
+
+.list-rows > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.keys {
+  display: flex;
+  gap: var(--space-1) var(--space-4);
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.keys > span {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+/* Key caps help a keyboard; a phone-width or touch page gives their room to the answer. */
+@media (max-width: 760px), (pointer: coarse) {
+  .keys {
+    display: none;
+  }
+}
+
+/* A button: secondary by default; the primary, danger and ghost kinds and the small size are in `forms.css`. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-color: var(--focus);
+}
+
+.button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.button[aria-pressed='true'] {
+  border-color: var(--role-evaluation);
+  background: var(--tint-evaluation);
+}
+
+/* A button that is only an icon: square, its name in its tooltip. */
+.button.icon-only {
+  flex: none;
+  width: var(--control);
+  padding: 0;
+}
+
+.button.icon-only.small {
+  width: var(--control-small);
+}
+
+details[open] > summary.button.icon-only {
+  border-color: var(--role-evaluation);
+  background: var(--tint-evaluation);
+}
+
+.button.icon-only[data-done='true'] {
+  border-color: var(--role-model);
+  color: var(--role-model);
+}
+
+.button.icon-only[data-done='false'] {
+  border-color: var(--role-caution);
+  color: var(--role-caution);
+}
+
+details > summary.button {
+  list-style: none;
+}
+
+details > summary.button::-webkit-details-marker {
+  display: none;
+}
+
+.popover {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-small);
+  background: var(--surface-sunk);
+}
+
+.segmented button {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.segmented button:hover {
+  color: var(--text);
+}
+
+/* The theme switch: three glyphs, each named by its tooltip. */
+.theme-switch button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+
+.theme-switch .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: var(--weight-strong);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 14%, transparent), 0 0 0 1px var(--rule);
+}
+
+/* Tabs: a row of words with the current one underlined; scrolls sideways on a phone with a fade at its edge. */
+.tabs {
+  position: relative;
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--rule);
+  scrollbar-width: none;
+}
+
+@media (max-width: 760px) {
+  .tabs {
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    padding-right: var(--space-5);
+  }
+}
+
+.tabs button {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+.tabs button:hover {
+  color: var(--text);
+}
+
+.tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--role-model);
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+
+/* An icon badge: a line icon in a small square tinted by its tone, the one mark a section or a tile carries. */
+.ic-badge {
+  --tone: var(--role-model);
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+
+.ic-badge .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.ic-badge.is-large {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.ic-badge.is-large .icon {
+  width: 19px;
+  height: 19px;
+}
+
+/* A titled heading: badge, words, then anything after them pushed to the end. */
+.ic-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.ic-title > .ic-aside {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}

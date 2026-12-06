@@ -1,20 +1,120 @@
 {
-  // Editor analysis (Pylance, pyright) for the Python in this repository, against the package's own venv
+  // Editor analysis (Pylance, pyright, basedpyright) for the Python in this repository, against the package's own venv
   // (`cd bindings/python && uv sync`). `thought_embeddings` also resolves from `bindings/python/python/thought_embeddings` before then.
+  // An editor opened at the root reads only this file, so the notebooks' folders get environments here too: they find
+  // their packages as the notebooks' tests do (`support`, `tools`) and their dependencies in the notebooks' venv
+  // (`cd notebooks && uv sync`). `include` is what `scripts/check.sh` checks; `notebooks/pyrightconfig.json` checks
+  // the notebooks' own code.
   "venvPath": "bindings/python",
   "venv": ".venv",
   "pythonVersion": "3.14",
   "include": ["tools", "bindings/python"],
   "exclude": ["**/__pycache__", "**/.venv", "target", "res"],
-  "extraPaths": ["bindings/python/python"],
+  // The package's venv is named here too, so the result does not depend on the interpreter an editor picks.
+  "extraPaths": [
+    "bindings/python/python",
+    "bindings/python/.venv/lib/python3.14/site-packages",
+    "bindings/python/.venv/Lib/site-packages"
+  ],
   "typeCheckingMode": "standard",
+  // The native module is a compiled extension typed by the stubs beside it: there is no `.py` source to find, and an
+  // interpreter other than the package's own lacks even the extension.
+  "reportMissingModuleSource": "none",
   "executionEnvironments": [
+    // The tests import their shared fixtures as `conftest`, which pytest puts on the path from the folder above them.
+    {
+      "root": "bindings/python/tests",
+      "extraPaths": [
+        "bindings/python/tests",
+        "bindings/python/python",
+        "bindings/python/.venv/lib/python3.14/site-packages",
+        "bindings/python/.venv/Lib/site-packages"
+      ]
+    },
+    // The crossing probe runs from its own folder and imports each scenario beside it by name.
+    {
+      "root": "bindings/python/benchmarks",
+      "extraPaths": [
+        "bindings/python/benchmarks",
+        "bindings/python/python",
+        "bindings/python/.venv/lib/python3.14/site-packages",
+        "bindings/python/.venv/Lib/site-packages"
+      ]
+    },
     {
       "root": "tools/parity",
       "extraPaths": [
         "tools/parity",
         "tools/parity/.venv/lib/python3.14/site-packages",
         "tools/parity/.venv/Lib/site-packages"
+      ]
+    },
+    // Scripts run from their own folder, importing each other by name, in the package's environment.
+    {
+      "root": "tools/verdict-cases",
+      "extraPaths": [
+        "tools/verdict-cases",
+        "bindings/python/.venv/lib/python3.14/site-packages",
+        "bindings/python/.venv/Lib/site-packages"
+      ]
+    },
+    {
+      "root": "tools/reference",
+      "extraPaths": [
+        "tools/reference",
+        "tools/reference/.venv/lib/python3.14/site-packages",
+        "tools/reference/.venv/Lib/site-packages"
+      ]
+    },
+    // The Colab host package and what runs beside it, in the runtime's own interpreter: the oldest a Colab runtime
+    // ships. `typings/` types `google.colab`, which exists only on Colab.
+    {
+      "root": "notebooks/support/the_colab",
+      "pythonVersion": "3.12",
+      "reportMissingModuleSource": "none",
+      "extraPaths": [
+        "notebooks/support",
+        "notebooks/typings",
+        "notebooks/.venv/lib/python3.14/site-packages",
+        "notebooks/.venv/Lib/site-packages"
+      ]
+    },
+    {
+      "root": "notebooks/tools/bootstrap.py",
+      "pythonVersion": "3.12",
+      "reportMissingModuleSource": "none",
+      "extraPaths": [
+        "notebooks/support",
+        "notebooks/typings",
+        "notebooks/.venv/lib/python3.14/site-packages",
+        "notebooks/.venv/Lib/site-packages"
+      ]
+    },
+    {
+      "root": "notebooks/tests/the_colab",
+      "pythonVersion": "3.12",
+      "reportMissingModuleSource": "none",
+      "extraPaths": [
+        "notebooks/support",
+        "notebooks/tools",
+        "notebooks/typings",
+        "notebooks/.venv/lib/python3.14/site-packages",
+        "notebooks/.venv/Lib/site-packages"
+      ]
+    },
+    {
+      "root": "notebooks",
+      "reportMissingModuleSource": "none",
+      "extraPaths": [
+        "notebooks/support",
+        "notebooks/tools",
+        "notebooks/typings",
+        "bindings/python/python",
+        // The package's environment first, so a cell and the package's stubs read one numpy; the notebooks' own
+        // packages (polars, plotly, nbformat) come from theirs.
+        "bindings/python/.venv/lib/python3.14/site-packages",
+        "notebooks/.venv/lib/python3.14/site-packages",
+        "notebooks/.venv/Lib/site-packages"
       ]
     }
   ]

@@ -1,0 +1,52 @@
+# The demo catalogue: the experiment catalogue of a small workspace of synthetic data, in which the ordinary commands
+# plan, train and summarise with no download. The datasets `demo` and `demo-trials` are synthetic fixtures built
+# into that workspace's store; no real result shares these names, and no dataset registry lists them.
+#
+# The fields are those of the workspace's own `experiments/catalog.toml`, at the same schema.
+
+schema = 3
+
+[[protocol]]
+name = "loso"
+scope = "within"
+description = "Leave one subject out: train on the others, select on two of them, score the one left out"
+requires = ["subjects.multi"]
+min_subjects = 4
+validation = 2                 # named training subjects that validate
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+
+[[experiment]]
+name = "demo"
+honours = "Nobody: a demonstration on synthetic readers"
+role = "baseline"
+status = "unmeasured"
+change = "The base recipe at the tiny sizes, one epoch per sentence, on synthetic readers in two tasks"
+recipe = "recipes/demo.toml"
+requires = ["neural.sentence", "text.sentence", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["loso"]
+datasets = ["demo"]
+tasks = { demo = ["listen", "read"] }
+seeds = [1, 2]
+
+  [[experiment.arm]]
+  name = "base"
+
+  [[experiment.arm]]           # wider negative bands
+  name = "band2"
+  set = { "loss.band" = 2 }
+
+[[experiment]]
+name = "demo-trials"
+honours = "Nobody: a demonstration on synthetic cued trials"
+role = "baseline"
+status = "unmeasured"
+change = "The same path on cued trials: no words, no gaze, class labels as the text"
+recipe = "recipes/demo-trials.toml"
+requires = ["neural.trial", "text.label", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["loso"]
+datasets = ["demo-trials"]
+tasks = { demo-trials = ["cued"] }
+seeds = [1]
+
+  [[experiment.arm]]
+  name = "base"

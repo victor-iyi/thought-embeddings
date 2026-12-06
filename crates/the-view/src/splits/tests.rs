@@ -13,7 +13,10 @@ use super::seeded::{Seeded, share};
 use super::spec::{Protocol, Role, Split};
 use super::unit_column::NONE;
 use super::units::{Names, UnitTable};
-use super::{CHOSEN, CHOSEN_OFFSETS, CLASSES, NAMES, NEAR, NEAR_OFFSETS, PLANS, STIMULI, UNIT_COLUMNS, UNIT_ROWS};
+use super::{
+  CHOSEN, CHOSEN_OFFSETS, CLASSES, GROUP_OFFSETS, GROUPS, NAMES, NEAR, NEAR_OFFSETS, PLANS, STIMULI, UNIT_COLUMNS,
+  UNIT_ROWS,
+};
 use crate::error::ViewError;
 use crate::json::write_json;
 use crate::table::at;
@@ -74,8 +77,10 @@ fn a_fold_with_an_empty_role_or_a_silent_validator_is_unusable_and_says_why() {
 
   let plan = Plan {
     held_out: 0,
+    group: vec![0],
     task: NONE,
     validation: [1, 2],
+    validating: Vec::new(),
     chosen: Vec::new(),
   };
 
@@ -385,7 +390,7 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
     write_flat(dir.path(), CHOSEN_OFFSETS, offsets)?;
     write_flat(dir.path(), CHOSEN, chosen)?;
 
-    Ok(read_plans(dir.path(), &table, 1))
+    Ok(read_plans(dir.path(), &table, 1, Protocol::Loso))
   };
 
   let sound = write(&[[0, -1, 1, 2]], &[0, 1], &[1])?;
@@ -394,8 +399,10 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
     sound.ok(),
     Some(vec![Plan {
       held_out: 0,
+      group: vec![0],
       task: NONE,
       validation: [1, 2],
+      validating: Vec::new(),
       chosen: vec![1],
     }])
   );
@@ -432,8 +439,73 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
   write_flat(dir.path(), CHOSEN, &[1_u32])?;
 
   assert!(
-    matches!(read_plans(dir.path(), &table, 1), Err(ViewError::Ir(_))),
+    matches!(read_plans(dir.path(), &table, 1, Protocol::Loso), Err(ViewError::Ir(_))),
     "plans of another width"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn held_out_groups_that_overlap_or_disagree_with_the_folds_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+  let units = crate::testing::tempdir()?;
+  let table = Units::default().open(units.path())?;
+
+  // Two folds: subjects 0 and 1 held out, then 2 and 3; each validated by two of the others.
+  let write = |offsets: &[i64], members: &[u32]| -> Result<_, Box<dyn std::error::Error>> {
+    let dir = crate::testing::tempdir()?;
+
+    write_rows(dir.path(), PLANS, &[[0_i64, -1, 2, 3], [2, -1, 0, 1]])?;
+    write_flat(dir.path(), CHOSEN_OFFSETS, &[0_i64, 0, 0])?;
+    write_flat(dir.path(), CHOSEN, &[] as &[u32])?;
+    write_flat(dir.path(), GROUP_OFFSETS, offsets)?;
+    write_flat(dir.path(), GROUPS, members)?;
+
+    Ok(read_plans(dir.path(), &table, 2, Protocol::HoldOutGroups { groups: 2 }))
+  };
+
+  let sound = write(&[0, 2, 4], &[0, 1, 2, 3])?.map_err(|error| error.to_string())?;
+  let groups: Vec<Vec<u32>> = sound.iter().map(|plan| plan.group.clone()).collect();
+
+  assert_eq!(groups, [vec![0, 1], vec![2, 3]]);
+  assert!(sound[0].holds_out(1) && !sound[0].holds_out(2));
+
+  for (offsets, members, why) in [
+    (&[0_i64, 2, 4][..], &[0_u32, 1, 1, 3][..], "a subject in two groups"),
+    (&[0, 2, 4], &[1, 0, 2, 3], "a group not rising"),
+    (&[0, 2, 4], &[0, 1, 2, 4], "a subject that does not exist"),
+    (&[0, 2], &[0, 1], "fewer groups than folds"),
+    (&[0, 2, 2], &[0, 1], "an empty group"),
+  ] {
+    assert!(matches!(write(offsets, members)?, Err(ViewError::Ir(_))), "{why}");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_stored_role_and_exclusion_names_are_unchanged() -> Result<(), serde_json::Error> {
+  use super::spec::Exclusion;
+
+  assert_eq!(
+    serde_json::to_string(&Role::ALL)?,
+    r#"["train","validation","test","calibration"]"#
+  );
+  assert_eq!(Role::ALL.map(|role| role as u8), [0, 1, 2, 3]);
+
+  assert_eq!(
+    Exclusion::ALL.map(Exclusion::name),
+    [
+      "aggregate recording: no subject",
+      "no neural samples",
+      "no text to place by stimulus",
+      "held-out subject, stimulus not held out",
+      "held-out subject, near-duplicate or equal text of a calibration stimulus",
+      "training subject, another task",
+      "training subject, held-out stimulus",
+      "training subject, near-duplicate or equal text of a held-out stimulus",
+      "near-duplicate or equal text of a validation stimulus",
+    ]
   );
 
   Ok(())

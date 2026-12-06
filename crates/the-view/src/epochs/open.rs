@@ -11,7 +11,7 @@ use super::build::write;
 use super::read::RecordingEpochs;
 use super::spec::Epoch;
 use super::tables::Tables;
-use super::{EPOCHS_VERSION, epoch, recording, segment};
+use super::{epoch, recording, segment};
 use crate::error::ViewError;
 use crate::produce::produce;
 use crate::table::at;
@@ -43,7 +43,7 @@ impl View {
 
     let lacking: Vec<String> = self
       .recordings()
-      .filter(|entry| !entry.streams.iter().any(|stream| stream.name == spec.stream))
+      .filter(|entry| !entry.streams.iter().any(|stream| stream.name == *spec.stream))
       .map(|entry| format!("{}/{}", entry.id.subject, entry.id.task))
       .collect();
 
@@ -58,16 +58,16 @@ impl View {
     let neural = self
       .recordings()
       .flat_map(|entry| &entry.streams)
-      .any(|stream| stream.name == spec.stream && stream.kind == StreamKind::Neural);
+      .any(|stream| stream.name == *spec.stream && stream.kind == StreamKind::Neural);
 
     if let Some(capability) = neural_capability(spec.anchor).filter(|&capability| neural && !index.has(capability)) {
       return Err(ViewError::Unmet {
-        dataset: index.card.id.clone(),
+        dataset: index.card.id.to_string(),
         missing: vec![capability],
       });
     }
 
-    let recipe = Recipe::new("view.epochs", producer!("the-view/epochs", EPOCHS_VERSION))
+    let recipe = Recipe::new("view.epochs", producer!("the-view/epochs", super::version(spec.anchor)))
       .inputs(index.recordings.iter().map(|entry| entry.key))
       .params(spec)?;
 

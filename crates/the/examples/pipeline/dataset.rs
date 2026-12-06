@@ -10,8 +10,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 use the::ingest::{Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Source, Unit};
 use the::ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, Event, EventKind, Level, Modality, Montage, Paradigm,
-  Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Montage,
+  Paradigm, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
 };
 use the::store::{Artifact, Cancel, FileEntry, Npy, NpyWriter, Producer, producer};
 
@@ -40,13 +40,13 @@ const SENTENCES_FILE: &str = "sentences.json";
 pub(super) struct Demo;
 
 impl Adapter for Demo {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: DATASET.to_owned(),
+      id: const { the::ir::DatasetId::from_static(DATASET) },
       name: "Pipeline demo".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -120,10 +120,10 @@ impl Adapter for Demo {
     let samples = table.as_slice::<f32>()?;
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: input.unit.subject.clone(),
+      dataset: const { the::ir::DatasetId::from_static(DATASET) },
+      subject: the::ir::SubjectId::new(input.unit.subject.clone()),
       session: None,
-      task: "reading".to_owned(),
+      task: the::ir::TaskId::new("reading"),
       run: None,
       aggregate: false,
     };

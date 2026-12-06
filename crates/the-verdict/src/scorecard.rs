@@ -1,18 +1,23 @@
 //! [`Scorecard`]: the metrics of one scoring with their floors, and the per-query values behind them.
 
+mod balanced;
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
-use crate::metric::pooled;
-use crate::rank::{KS, Ranking, rank};
+use crate::bits::{BITS_ALPHA, card_bits};
+use crate::metric::{nan_f64_lists, nan_f64s, pooled};
+use crate::rank::{KS, Ranking, rank_for_card};
 use crate::stats::binomial::rate_tail;
-use crate::stats::interval_table;
+use crate::stats::{Resampling, cluster_intervals, interval_table};
 use crate::{
-  Basis, Bootstrap, Fit, FitBasis, FloorInputs, FloorOutcome, FloorSpec, Gallery, Metric, MetricName, ModelFit,
-  Queries, Readings, ScoreSource, Summary, VerdictError, floor_ranking,
+  Basis, Bits, Bootstrap, Fit, FitBasis, FloorInputs, FloorOutcome, FloorSpec, Gallery, Interval, Metric, MetricName,
+  ModelFit, Presentation, Queries, Readings, Resampled, ScoreSource, Summary, VerdictError, floor_ranking,
 };
+
+pub use balanced::{BalancedFloor, BalancedMetric};
 
 /// The context of one scoring: the dataset the number names, what was fitted, what the model was trained on, and how
 /// intervals are resampled.
@@ -35,23 +40,36 @@ pub struct PerQuery {
   /// The reading row of each scored query.
   pub rows: Vec<u32>,
   /// Each query's rank percentile.
+  #[serde(deserialize_with = "nan_f64s")]
   pub rank_percentile: Vec<f64>,
   /// Each query's expected reciprocal rank.
+  #[serde(deserialize_with = "nan_f64s")]
   pub reciprocal: Vec<f64>,
   /// The cut-offs of `hit_at`.
   pub ks: Vec<u32>,
   /// Per cut-off, each query's hit probability.
+  #[serde(deserialize_with = "nan_f64_lists")]
   pub hit_at: Vec<Vec<f64>>,
 }
 
-/// The metrics of one scoring (top-1, top-5, top-10, MRR, rank percentile), each with its basis and floors, and the
-/// per-query values behind them.
+/// The metrics of one scoring (top-1, top-5, top-10, MRR, rank percentile), each with its basis and floors, the
+/// per-query values behind them, and the bits bound of its held-out subjects or the refusal that says why there is
+/// none.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scorecard {
   /// The metrics, in the order top-1, top-5, top-10, MRR, rank percentile.
   pub metrics: Vec<Metric>,
   /// The per-query values.
   pub per_query: PerQuery,
+  /// [`MetricName::BitsLowerBound`] over the scored subjects as clusters, at [`BITS_ALPHA`],
+  /// with every floor's bound beside it; refused for one subject, an undeclared model or a gallery size that varies.
+  #[serde(default)]
+  pub bits: Bits,
+  /// On a word-level gallery, top-K at every cut-off with each query word weighted once
+  /// ([`Balanced`](crate::Balanced)), with its interval and its paired test against every floor; empty on any other
+  /// gallery.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub balanced: Vec<BalancedMetric>,
 }
 
 impl Scorecard {
@@ -72,7 +90,15 @@ impl fmt::Display for Scorecard {
       write!(f, "{metric}")?;
     }
 
-    Ok(())
+    if !self.metrics.is_empty() {
+      writeln!(f)?;
+    }
+
+    for balanced in &self.balanced {
+      writeln!(f, "{balanced}")?;
+    }
+
+    write!(f, "{}", self.bits)
   }
 }
 
@@ -94,13 +120,24 @@ fn columns_of(ranking: &Ranking, name: MetricName) -> Result<(&[f64], &[f64]), V
       .ok_or_else(|| VerdictError::Shape(format!("the ranking has no cut-off {k}"))),
     MetricName::Mrr => Ok((&ranking.reciprocal, &ranking.chance.reciprocal)),
     MetricName::RankPercentile => Ok((&ranking.rank_percentile, &ranking.chance.rank_percentile)),
+    MetricName::BitsLowerBound => Err(VerdictError::Shape(
+      "the bits lower bound has no per-query column: it is the scorecard's `bits`".into(),
+    )),
+    MetricName::BalancedTop(k) => Err(VerdictError::Shape(format!(
+      "balanced top-{k} weighs queries by word: it is among the scorecard's `balanced` metrics"
+    ))),
   }
 }
 
 /// Builds the scorecard of `ranking` on `gallery`, comparing it with each floor's ranking on the same queries.
 ///
-/// Each value is the mean over scored queries, its interval a percentile bootstrap over queries, its chance the mean
-/// of per-query chance levels. A top-K metric carries the exact binomial tail of its rounded hit count at its chance
+/// Its bits bound ([`Bits`]) clusters the scored queries by subject and needs a declared model fit, one gallery size
+/// and rankings made for a card ([`rank_for_card`], [`floor_ranking`]), which hold the hits at the bits cuts summed
+/// per subject; otherwise the card carries the refusal, and a floor without a bound is listed with its own.
+///
+/// Each value is the mean over scored queries, its interval a percentile bootstrap over queries (over sentences,
+/// each drawn with all its queries, when the context's fit splits over stimuli), its chance the mean of per-query
+/// chance levels. A top-K metric carries the exact binomial tail of its rounded hit count at its chance
 /// level. A floor is cleared when the paired bootstrap interval of the per-query difference lies above 0. Every
 /// interval of the scorecard comes from one pass of resamples, each drawing its query indexes once.
 ///
@@ -122,8 +159,27 @@ pub fn scorecard(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Scorecard, VerdictError> {
+  let presentation = gallery.presentation(&ranking.queries);
+
+  card_with(gallery, readings, ranking, floors, context, presentation, cancel)
+}
+
+/// [`scorecard`] with the presentation of `ranking`'s queries already read, as [`floor_scorecards`] reads it once
+/// for every floor of a gallery; its examples show it.
+fn card_with(
+  gallery: &Gallery,
+  readings: &Readings,
+  ranking: &Ranking,
+  floors: &[(FloorSpec, Ranking)],
+  context: &ScoringContext,
+  presentation: Option<Presentation>,
+  cancel: &Cancel,
+) -> Result<Scorecard, VerdictError> {
   context.fit.check(gallery, readings, &ranking.rows)?;
-  context.model.check(readings, &ranking.rows)?;
+  // Under a split over stimuli every query subject trained: the fit's check on the stimuli guards it instead.
+  if !context.fit.holds_out_stimuli() {
+    context.model.check(readings, &ranking.rows)?;
+  }
 
   let mut floor_fits = Vec::with_capacity(floors.len());
 
@@ -132,24 +188,8 @@ pub fn scorecard(
     floor_fits.push(floor_fit(spec, &context.fit)?);
   }
 
-  let basis = Basis {
-    dataset: context.dataset.clone(),
-    gallery: gallery.spec(),
-    gallery_key: gallery.key().to_owned(),
-    positives: gallery.spec().positives(),
-    queries: Queries {
-      total: ranking.total,
-      scored: ranking.scored(),
-      excluded_no_positive: ranking.excluded_no_positive,
-      unlabelled: ranking.unlabelled,
-      non_finite: gallery.non_finite_queries(),
-    },
-    denominator: ranking.scored(),
-    candidates: Summary::of(&ranking.candidates),
-    fit: context.fit.basis(),
-    model: context.model.clone(),
-    non_finite_candidates: gallery.non_finite_candidates(),
-  };
+  let units = units_of(readings, ranking, &context.fit);
+  let basis = basis_of(gallery, ranking, context, presentation, units.as_ref());
 
   // Columns in metric order, each metric's model column followed by its floors' columns.
   let width = 1 + floors.len();
@@ -169,7 +209,7 @@ pub fn scorecard(
   let pairs: Vec<(usize, usize)> = (0..METRICS.len())
     .flat_map(|metric| (1..width).map(move |floor| (metric * width, metric * width + floor)))
     .collect();
-  let (plain, paired) = interval_table(&columns, &pairs, &context.bootstrap, cancel)?;
+  let (plain, paired) = intervals(&columns, &pairs, units.as_ref(), &context.bootstrap, cancel)?;
 
   let mut metrics = Vec::with_capacity(METRICS.len());
 
@@ -179,7 +219,7 @@ pub fn scorecard(
     let chance = pooled(chances[index]);
     let p = match name {
       MetricName::Top(_) => Some(rate_tail(value, ranking.scored(), chance)),
-      MetricName::Mrr | MetricName::RankPercentile => None,
+      MetricName::Mrr | MetricName::RankPercentile | MetricName::BitsLowerBound | MetricName::BalancedTop(_) => None,
     };
 
     let outcomes = floors
@@ -218,19 +258,108 @@ pub fn scorecard(
     hit_at: ranking.hit_at.clone(),
   };
 
-  Ok(Scorecard { metrics, per_query })
+  let bits = card_bits(
+    gallery,
+    ranking,
+    floors,
+    &context.model,
+    context.fit.held_out(),
+    BITS_ALPHA,
+  );
+  let balanced = balanced::metrics(gallery, ranking, floors, units.as_ref(), &context.bootstrap, cancel)?;
+
+  Ok(Scorecard {
+    metrics,
+    per_query,
+    bits,
+    balanced,
+  })
+}
+
+/// The basis every metric of `ranking`'s card is reported on: its gallery, its query counts (those outside a
+/// vocabulary included), its fit and model, and what its bootstrap drew (`units`, or queries one by one).
+fn basis_of(
+  gallery: &Gallery,
+  ranking: &Ranking,
+  context: &ScoringContext,
+  presentation: Option<Presentation>,
+  units: Option<&Resampling>,
+) -> Basis {
+  Basis {
+    dataset: context.dataset.clone(),
+    gallery: gallery.spec(),
+    gallery_key: gallery.key(),
+    positives: gallery.spec().positives(),
+    queries: Queries {
+      total: ranking.total + gallery.outside_vocabulary(),
+      scored: ranking.scored(),
+      excluded_no_positive: ranking.excluded_no_positive,
+      unlabelled: ranking.unlabelled,
+      non_finite: gallery.non_finite_queries(),
+      outside_vocabulary: gallery.outside_vocabulary(),
+    },
+    denominator: ranking.scored(),
+    candidates: Summary::of(&ranking.candidates),
+    fit: context.fit.basis(),
+    model: context.model.clone(),
+    non_finite_candidates: gallery.non_finite_candidates(),
+    presentation,
+    resampled: units.map_or(Resampled::Queries, |units| Resampled::Units {
+      clusters: units.clusters(),
+    }),
+  }
+}
+
+/// The unit-stimulus clusters of `ranking`'s scored queries when `fit` splits over stimuli, where the queries of one
+/// sentence (its words, its readers) are not independent and a bootstrap must draw them together; `None` otherwise.
+fn units_of(readings: &Readings, ranking: &Ranking, fit: &Fit) -> Option<Resampling> {
+  if !fit.holds_out_stimuli() {
+    return None;
+  }
+
+  let units: Vec<u64> = ranking
+    .rows
+    .iter()
+    .map(|&row| readings.unit_stimulus(row as usize))
+    .collect();
+
+  Some(Resampling::by_keys(&units))
+}
+
+/// Every column's plain interval and every pair's paired one: by query, or by `units` when the queries cluster.
+///
+/// # Errors
+///
+/// The errors of [`interval_table`] and [`cluster_intervals`].
+fn intervals(
+  columns: &[&[f64]],
+  pairs: &[(usize, usize)],
+  units: Option<&Resampling>,
+  bootstrap: &Bootstrap,
+  cancel: &Cancel,
+) -> Result<(Vec<Interval>, Vec<Interval>), VerdictError> {
+  match units {
+    Some(units) => cluster_intervals(columns, pairs, units, bootstrap, cancel),
+    None => interval_table(columns, pairs, bootstrap, cancel),
+  }
 }
 
 /// What floor `spec` was fitted on when its ranking was made with `fit`: a features floor is standardised on a
-/// train split, the others fit nothing.
+/// train split, a features-to-text floor standardised and mapped on one, the others fit nothing.
 fn floor_fit(spec: &FloorSpec, fit: &Fit) -> Result<FitBasis, VerdictError> {
   match (spec, fit) {
-    (FloorSpec::Features { .. }, Fit::TrainSplit { .. }) => Ok(fit.basis()),
-    (FloorSpec::Features { .. }, _) => Err(VerdictError::Floor {
+    (
+      FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. },
+      Fit::TrainSplit { .. } | Fit::TrainStimuli { .. },
+    ) => Ok(fit.basis()),
+    (FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. }, _) => Err(VerdictError::Floor {
       floor: spec.to_string(),
       reason: "a features floor is standardised on a train split, and the scoring's fit is not one".into(),
     }),
-    (FloorSpec::Length { .. } | FloorSpec::Signature { .. }, _) => Ok(FitBasis::None),
+    // A word floor reads the gallery's word facts: training frequencies counted, nothing standardised or mapped.
+    (FloorSpec::Length { .. } | FloorSpec::Position | FloorSpec::Signature { .. } | FloorSpec::Word { .. }, _) => {
+      Ok(FitBasis::None)
+    }
   }
 }
 
@@ -278,12 +407,22 @@ pub fn floor_scorecards(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Vec<(FloorSpec, Scorecard)>, VerdictError> {
+  // Every floor of one gallery scores the same queries (exclusion depends on the gallery alone), so their
+  // presentation, a walk of the universe per query, is read once; a floor that scored others reads its own.
+  let first = floors.first().map(|(_, ranking)| ranking);
+  let shared = first.map(|ranking| gallery.presentation(&ranking.queries));
+
   floors
     .iter()
     .map(|(spec, ranking)| {
+      let presentation = match (first, shared) {
+        (Some(first), Some(shared)) if first.queries == ranking.queries => shared,
+        _ => gallery.presentation(&ranking.queries),
+      };
+
       Ok((
         spec.clone(),
-        scorecard(gallery, readings, ranking, &[], context, cancel)?,
+        card_with(gallery, readings, ranking, &[], context, presentation, cancel)?,
       ))
     })
     .collect()
@@ -293,7 +432,7 @@ pub fn floor_scorecards(
 ///
 /// # Errors
 ///
-/// The errors of [`rank`], [`floor_ranking`] and [`scorecard`].
+/// The errors of [`rank_for_card`], [`floor_ranking`] and [`scorecard`].
 ///
 /// # Examples
 ///
@@ -343,7 +482,7 @@ pub fn evaluate(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Scorecard, VerdictError> {
-  let ranking = rank(gallery, source, &KS, cancel)?;
+  let ranking = rank_for_card(gallery, source, cancel)?;
   let mut floor_rankings = Vec::with_capacity(floors.len());
 
   for spec in floors {

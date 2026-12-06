@@ -17,7 +17,7 @@ fn scratch() -> Result<(tempfile::TempDir, Scratch), Box<dyn std::error::Error>>
 // A dataset that gets an adapter should get a synthetic file here too: this test fails until it has one.
 #[test]
 fn every_dataset_with_an_adapter_has_a_synthetic_file_in_this_suite() {
-  let covered: Vec<&str> = CORPORA.iter().map(|corpus| corpus.dataset).collect();
+  let covered: Vec<&str> = CORPORA.iter().map(|corpus| corpus.dataset.as_str()).collect();
 
   assert_eq!(covered, the::data::IMPLEMENTED);
 }
@@ -54,7 +54,7 @@ fn each_corpus_reads_all_of_its_file_and_runs_every_stage_the_same_way_again() -
     let kinds: Vec<StreamKind> = meta.streams.iter().map(|stream| stream.kind).collect();
     let events = |kind: EventKind| meta.counts.events.get(kind.name()).copied();
 
-    assert_eq!(meta.id.dataset, id);
+    assert_eq!(&meta.id.dataset, id);
     assert_eq!(meta.id.subject, SUBJECT, "{id}");
     assert_eq!(meta.id.task, TASK.name(), "{id}");
     assert_eq!(kinds, [StreamKind::Neural, StreamKind::Gaze], "{id}");

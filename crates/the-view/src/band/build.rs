@@ -1,7 +1,7 @@
 //! [`Frame::band_power`]: every epoch's band power, computed a recording at a time and, within it, a bounded batch of
-//! spans at a time, each (span, channel) on its own core.
+//! blocks at a time, each (block, channel) on its own core.
 //!
-//! Sums are folded in a fixed order (span, then segment), so the bytes do not depend on the thread count.
+//! Sums are folded in a fixed order (block, then piece), so the bytes do not depend on the thread count.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use the_store::{FileEntry, NpyWriter, Recipe, producer};
 
+use super::blocks::{self, BLOCK_ROWS, Block, SpanWork};
 use super::kernel::{self, Plan, Plans, Scratch, fft_len, tail};
 use super::{BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, BandPower, BandReport, Bands};
 use crate::batch::batches;
@@ -20,40 +21,19 @@ use crate::json::write_json;
 use crate::produce::produce;
 use crate::table::{at, code};
 
-// A batch holds its spans' prepared rows (f32) and, per task, one channel padded to twice its length (f64); at 128
-// channels a batch of this many rows holds 32 MiB of rows.
-/// The rows a batch of spans may hold before it is closed.
+// A batch holds its blocks' prepared rows (f32) and, per task, one channel padded to twice its length (f64). It is
+// closed once its rows reach this, so it holds under this plus one block: at 128 channels, under 64 MiB of rows and
+// their overlaps.
+/// The rows a batch of blocks may hold before it is closed.
 const BATCH_ROWS: u64 = 1 << 16;
 
-/// One epoch's segment inside a span: the epoch's place among its recording's epochs, the first row in the span,
-/// the rows.
-type Piece = (usize, usize, usize);
-
-/// A span and the pieces of epochs it holds, in (epoch, row) order.
-type SpanWork = (usize, Vec<Piece>);
-
-/// Each span's runs of valid rows, as `[start, end)`.
-type Runs = Vec<Vec<(usize, usize)>>;
-
-/// Each span's pieces' runs: the run that holds a piece, or `None` for one that crosses a gap.
-type Holders = Vec<Vec<Option<usize>>>;
-
-/// One task: a span, a run of it, a channel.
-type Task = (usize, usize, usize);
-
-/// A span's rows read as the frame reads them: the kept channels, re-referenced, `rows x channels`, and each row's
-/// validity.
-struct Prepared {
-  /// The rows.
-  rows: Vec<f32>,
-  /// Whether each row is valid.
-  valid: Vec<bool>,
-}
+/// One task: a block of the batch, a channel.
+type Task = (usize, usize);
 
 /// One epoch's running sums: per channel and band, its rows, and whether it has a gap.
 #[derive(Default)]
 struct EpochSums {
-  /// `channels x bands`; empty until the epoch's first piece.
+  /// `channels x bands`; empty until the epoch's first piece with rows to sum.
   values: Vec<f64>,
   /// The epoch's rows.
   rows: u64,
@@ -68,7 +48,7 @@ struct EpochSums {
 struct Open {
   /// The sums of the epochs started and not yet flushed.
   sums: BTreeMap<usize, EpochSums>,
-  /// Pieces each epoch still waits for.
+  /// Credits each epoch still waits for: its pieces, or a long piece's parts, still to be summed.
   left: Vec<u32>,
   /// The first epoch not flushed.
   next: usize,
@@ -77,14 +57,16 @@ struct Open {
 }
 
 impl Open {
-  /// The sums of `epoch`, started if this is its first piece.
-  fn of(&mut self, epoch: usize) -> &mut EpochSums {
+  /// The sums of `epoch`, started if this is its first piece; its values are made only when `values` asks.
+  fn of(&mut self, epoch: usize, values: bool) -> &mut EpochSums {
     let size = self.size;
+    let sums = self.sums.entry(epoch).or_default();
 
-    self.sums.entry(epoch).or_insert_with(|| EpochSums {
-      values: vec![0.0; size],
-      ..EpochSums::default()
-    })
+    if values && sums.values.is_empty() {
+      sums.values = vec![0.0; size];
+    }
+
+    sums
   }
 
   /// Hands `emit` each epoch, in order, from the first not flushed while it waits for no piece, and drops its sums.
@@ -106,8 +88,9 @@ impl Frame {
   /// Every epoch's band power in this frame: one value per (epoch, channel, band), stored once per (frame without its
   /// fold, `bands`) and mapped after.
   ///
-  /// Each span is band-passed whole, so an epoch's value is not cut short by its own edges; the span's own edges, as
-  /// with any filter, damp the first and last rows of a span a little.
+  /// Each run of valid rows is band-passed whole, or a run longer than a block in blocks that overlap by the filter's
+  /// tail, so an epoch's value is not cut short by its own edges; the run's own edges, as with any filter, damp its
+  /// first and last rows a little.
   ///
   /// # Errors
   ///
@@ -224,8 +207,9 @@ impl Frame {
     Ok(vec![writer.finish()?, rows])
   }
 
-  /// One recording's sums over `rows` (its epochs in the frame, rising): its spans a bounded batch at a time, each
-  /// (span, channel) on its own core. `emit` gets each epoch's finished sums, in order.
+  /// One recording's sums over `rows` (its epochs in the frame, rising): its runs of valid rows cut into blocks, a
+  /// bounded batch of blocks at a time, each (block, channel) on its own core. `emit` gets each epoch's finished sums,
+  /// in order.
   ///
   /// # Errors
   ///
@@ -246,6 +230,28 @@ impl Frame {
     // Bad channels read zero and are written NaN: they are never transformed.
     let good: Vec<usize> = (0..width).filter(|&c| source.kept.good()[c]).collect();
 
+    let runs = spans
+      .par_iter()
+      .map(|(span, _)| {
+        self.cancel().check()?;
+
+        blocks::span_runs(source, *span)
+      })
+      .collect::<Result<Vec<_>, ViewError>>()?;
+
+    let layout = blocks::layout(&spans, &runs, BLOCK_ROWS, tail);
+
+    // A run cut into blocks has its own mean removed from each, as when it is transformed whole.
+    let means = layout
+      .long
+      .par_iter()
+      .map(|(span, rows)| {
+        self.cancel().check()?;
+
+        blocks::run_means(source, *span, rows, width)
+      })
+      .collect::<Result<Vec<_>, ViewError>>()?;
+
     let mut open = Open {
       sums: BTreeMap::new(),
       left: vec![0; rows.len()],
@@ -253,101 +259,77 @@ impl Frame {
       size: width * count,
     };
 
-    for &(epoch, _, _) in spans.iter().flat_map(|(_, pieces)| pieces) {
+    for &(epoch, _, _) in layout.blocks.iter().flat_map(|block| &block.credits) {
       open.left[epoch] += 1;
     }
 
-    // Epochs with no piece (none of their segments in a span) are complete from the start.
+    // A piece across a gap makes its epoch NaN; an epoch with no piece left to sum (none of its segments in a span, or
+    // all across gaps) is complete from the start.
+    for &(epoch, length) in &layout.gaps {
+      let sums = open.of(epoch, false);
+      sums.rows += length as u64;
+      sums.gap = true;
+    }
+
     open.flush(emit)?;
 
-    let weights: Vec<u64> = spans
-      .iter()
-      .map(|(span, _)| {
-        source
-          .span_rows(*span)
-          .map_or(0, |all| (all.len() / source.channels.max(1)) as u64)
-      })
-      .collect();
+    let weights: Vec<u64> = layout.blocks.iter().map(|block| block.rows.len() as u64).collect();
 
     for range in batches(&weights, BATCH_ROWS) {
       self.cancel().check()?;
 
-      let work = &spans[range];
+      let work = &layout.blocks[range];
 
       let prepared = work
         .par_iter()
-        .map(|(span, _)| {
+        .map(|block| {
           self.cancel().check()?;
 
-          prepare(source, *span, width)
+          prepare(source, block, width)
         })
-        .collect::<Result<Vec<Prepared>, ViewError>>()?;
+        .collect::<Result<Vec<Vec<f32>>, ViewError>>()?;
 
-      let (runs, holders) = layout(work, &prepared);
-
-      let plans = self.batch_plans(&mut planner, &runs, bands, tail);
-
-      let (tasks, first) = tasks_of(&runs, &good);
+      let plans = self.batch_plans(&mut planner, work, bands, tail);
+      let tasks: Vec<Task> = (0..work.len())
+        .flat_map(|b| good.iter().map(move |&c| (b, c)))
+        .collect();
 
       let computed = tasks
         .par_iter()
         .map_init(
           || (Scratch::default(), Vec::new(), Vec::new()),
-          |(scratch, column, pieces), &(s, r, c)| -> Result<Vec<f64>, ViewError> {
+          |(scratch, column, pieces), &(b, c)| -> Result<Vec<f64>, ViewError> {
             self.cancel().check()?;
 
-            let (a, b) = runs[s][r];
-
             column.clear();
-            column.extend(
-              prepared[s].rows[a * width..b * width]
-                .chunks_exact(width)
-                .map(|row| f64::from(row[c])),
-            );
+            column.extend(prepared[b].chunks_exact(width).map(|row| f64::from(row[c])));
 
             pieces.clear();
-            pieces.extend(
-              work[s]
-                .1
-                .iter()
-                .zip(&holders[s])
-                .filter(|&(_, &holder)| holder == Some(r))
-                .map(|(&(_, start, length), _)| (start - a, length)),
-            );
+            pieces.extend(work[b].credits.iter().map(|&(_, first, length)| (first, length)));
 
             let mut out = vec![0.0; pieces.len() * count];
-            let plan = &plans[&fft_len(b - a, tail)];
+            let plan = &plans[&fft_len(work[b].rows.len(), tail)];
 
-            kernel::sums(plan, scratch, column, bands.measure_of(), pieces, &mut out).map_err(ViewError::Request)?;
+            let mean = work[b].long.map(|long| means[long][c]);
+
+            kernel::sums(plan, scratch, column, mean, bands.measure_of(), pieces, &mut out)
+              .map_err(ViewError::Request)?;
 
             Ok(out)
           },
         )
         .collect::<Result<Vec<_>, _>>()?;
 
-      for (s, (_, pieces)) in work.iter().enumerate() {
-        // Each piece's place among its run's pieces: where its sums sit in that run's tasks.
-        let mut placed = vec![0_usize; runs[s].len()];
-
-        for (piece, &(epoch, start, length)) in pieces.iter().enumerate() {
+      // Each block's tasks are its good channels, in order: its sums sit from `b * good.len()`.
+      for (b, block) in work.iter().enumerate() {
+        for (k, &(epoch, _, length)) in block.credits.iter().enumerate() {
           open.left[epoch] -= 1;
 
-          let sums = open.of(epoch);
+          let sums = open.of(epoch, true);
           sums.rows += length as u64;
 
-          let Some(r) = holders[s][piece] else {
-            sums.gap = true;
-
-            continue;
-          };
-
-          let k = placed[r];
-          placed[r] += 1;
-
-          debug_assert!(prepared[s].valid[start..start + length].iter().all(|&valid| valid));
-
           for (g, &c) in good.iter().enumerate() {
-            let from = &computed[first[s][r] + g][k * count..(k + 1) * count];
+            let from = &computed[b * good.len() + g][k * count..(k + 1) * count];
             let into = &mut sums.values[c * count..(c + 1) * count];
 
             for (sum, &add) in into.iter_mut().zip(from) {
@@ -363,12 +345,17 @@ impl Frame {
     Ok(())
   }
 
-  /// Every plan a batch whose valid runs are `runs` needs, made once and shared by every task.
-  fn batch_plans(&self, planner: &mut Plans, runs: &Runs, bands: &Bands, tail: usize) -> HashMap<usize, Arc<Plan>> {
-    runs
+  /// Every plan a batch of `blocks` needs, made once and shared by every task.
+  fn batch_plans(
+    &self,
+    planner: &mut Plans,
+    blocks: &[Block],
+    bands: &Bands,
+    tail: usize,
+  ) -> HashMap<usize, Arc<Plan>> {
+    blocks
       .iter()
-      .flatten()
-      .map(|&(a, b)| fft_len(b - a, tail))
+      .map(|block| fft_len(block.rows.len(), tail))
       .collect::<BTreeSet<_>>()
       .into_iter()
       .map(|len| {
@@ -413,114 +400,26 @@ impl Frame {
   }
 }
 
-/// Span `span` of `source` read as the frame reads it, `width` values a row.
-fn prepare(source: &Source, span: usize, width: usize) -> Result<Prepared, ViewError> {
-  let input = source.span_rows(span)?;
-  let rows = input.len() / source.channels.max(1);
-  let mut prepared = Prepared {
-    rows: vec![0.0; rows * width],
-    valid: vec![false; rows],
-  };
+/// The rows `block` reads, as the frame reads them: the kept channels, re-referenced, `rows x width`.
+///
+/// # Errors
+///
+/// [`ViewError::Ir`] if the stream has no such span or rows.
+fn prepare(source: &Source, block: &Block, width: usize) -> Result<Vec<f32>, ViewError> {
+  let channels = source.channels.max(1);
+  let input = source.span_rows(block.span)?;
 
-  for ((input, out), valid) in input
-    .chunks_exact(source.channels.max(1))
-    .zip(prepared.rows.chunks_exact_mut(width.max(1)))
-    .zip(&mut prepared.valid)
-  {
-    *valid = source.kept.row(input, out);
+  let input = input
+    .get(block.rows.start * channels..block.rows.end * channels)
+    .ok_or_else(|| ViewError::Request(format!("rows {:?} are past span {}", block.rows, block.span)))?;
 
-    if !*valid {
-      out.fill(0.0);
-    }
+  let mut rows = vec![0.0; block.rows.len() * width];
+
+  // A block lies inside a run of valid rows, so its rows are copied without looking at their validity again.
+  for (input, out) in input.chunks_exact(channels).zip(rows.chunks_exact_mut(width.max(1))) {
+    debug_assert!(source.kept.valid(input), "a block lies inside a run of valid rows");
+    source.kept.fill(input, out);
   }
 
-  Ok(prepared)
-}
-
-/// The maximal runs of valid rows, as `[start, end)`, in order.
-fn valid_runs(valid: &[bool]) -> Vec<(usize, usize)> {
-  let mut runs = Vec::new();
-  let mut start = None;
-
-  for (row, &ok) in valid.iter().chain(std::iter::once(&false)).enumerate() {
-    match (ok, start) {
-      (true, None) => start = Some(row),
-      (false, Some(first)) => {
-        runs.push((first, row));
-        start = None;
-      }
-      _ => {}
-    }
-  }
-
-  runs
-}
-
-/// Each span's runs of valid rows, filtered one by one so a gap never spreads into its neighbours; and the run that
-/// holds each piece, or `None` for a piece that crosses a gap (its epoch is then NaN).
-fn layout(work: &[SpanWork], prepared: &[Prepared]) -> (Runs, Holders) {
-  let runs: Vec<Vec<(usize, usize)>> = prepared.iter().map(|span| valid_runs(&span.valid)).collect();
-
-  let holders = work
-    .iter()
-    .zip(&runs)
-    .map(|((_, pieces), runs)| {
-      pieces
-        .iter()
-        .map(|&(_, first, length)| runs.iter().position(|&(a, b)| first >= a && first + length <= b))
-        .collect()
-    })
-    .collect();
-
-  (runs, holders)
-}
-
-/// Every (span, run, good channel) of a batch, in that order, and each run's first task: `first[s][r]`.
-fn tasks_of(runs: &[Vec<(usize, usize)>], good: &[usize]) -> (Vec<Task>, Vec<Vec<usize>>) {
-  let mut tasks = Vec::new();
-  let mut first: Vec<Vec<usize>> = Vec::with_capacity(runs.len());
-
-  for (s, span_runs) in runs.iter().enumerate() {
-    first.push(Vec::with_capacity(span_runs.len()));
-
-    for r in 0..span_runs.len() {
-      first[s].push(tasks.len());
-      tasks.extend(good.iter().map(|&c| (s, r, c)));
-    }
-  }
-
-  (tasks, first)
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_span_splits_at_its_gaps_and_a_piece_that_crosses_one_has_no_run() {
-    let valid = [true, true, false, true, true, true, false, false, true];
-
-    assert_eq!(valid_runs(&valid), [(0, 2), (3, 6), (8, 9)]);
-    assert_eq!(valid_runs(&[]), []);
-    assert_eq!(valid_runs(&[false, false]), []);
-
-    let prepared = [Prepared {
-      rows: vec![0.0; valid.len()],
-      valid: valid.to_vec(),
-    }];
-
-    // Epoch 0 before the first gap, epoch 1 across it, epoch 2 inside the second run, epoch 3 after the last gap.
-    let work: [SpanWork; 1] = [(0, vec![(0, 0, 2), (1, 1, 3), (2, 3, 2), (3, 8, 1)])];
-    let (runs, holders) = layout(&work, &prepared);
-
-    assert_eq!(runs[0].len(), 3);
-    assert_eq!(holders[0], [Some(0), None, Some(1), Some(2)]);
-
-    let (tasks, first) = tasks_of(&runs, &[0, 2]);
-    assert_eq!(
-      (tasks.len(), first[0].clone()),
-      (6, vec![0, 2, 4]),
-      "a task per run and good channel"
-    );
-  }
+  Ok(rows)
 }

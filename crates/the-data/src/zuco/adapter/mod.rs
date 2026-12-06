@@ -37,7 +37,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use the_adapter::samples::Precision;
 use the_adapter::{Adapter, IngestError, Job, Lowering, Native, Parity, Remote, Source, Unit, parity};
-use the_ir::{DatasetCard, Montage};
+use the_ir::{DatasetCard, DatasetId, Montage};
 use the_store::{Artifact, Cancel, FileEntry, Producer, producer};
 
 use super::l2::read_report;
@@ -112,7 +112,7 @@ pub struct Producers {
 #[derive(Debug, Clone, Copy)]
 pub struct Corpus {
   /// The dataset id every recording carries (`zuco1`).
-  pub dataset: &'static str,
+  pub dataset: &'static DatasetId,
   /// The adapter's name, as the card and every recording's provenance record it (`the_data::zuco1`).
   pub adapter: &'static str,
   /// The adapter's version: part of every lowering recipe, and recorded in each recording's provenance.
@@ -219,7 +219,7 @@ impl Corpus {
 }
 
 impl Adapter for Corpus {
-  fn id(&self) -> &'static str {
+  fn id(&self) -> &'static DatasetId {
     self.dataset
   }
 
@@ -333,6 +333,11 @@ impl Adapter for Corpus {
 
     Ok(entries)
   }
+
+  /// The unit's one results file: its parse reads nothing else, so it starts once that file is in place.
+  fn unit_sources(&self, unit: &Unit) -> Vec<String> {
+    unit.files.clone()
+  }
 }
 
 impl Native for Corpus {
@@ -395,6 +400,29 @@ impl Native for Corpus {
 
   fn parity(&self) -> Option<&dyn Parity> {
     Some(self)
+  }
+
+  // A MAT v7.3 file is HDF5, which the reader follows by address; a MAT v5 file is read front to back and hashed in
+  // the same pass. The header says which, whatever the corpus: a file of the other format still parses as the
+  // reader decides.
+  /// Whether the unit's results file is MAT v7.3 (it starts with [`MAGIC`](the_adapter::mat73::MAGIC)); reads that
+  /// many bytes of it.
+  fn reads_by_address(&self, unit: &Unit, root: &Path) -> Result<bool, IngestError> {
+    let Some(file) = unit.files.first() else {
+      return Ok(false);
+    };
+
+    let path = root.join(file);
+    let magic = the_adapter::mat73::MAGIC.as_bytes();
+    tracing::trace!(target: the_store::READS, path = %path.display(), "reading a results file's header");
+
+    let mut header = Vec::with_capacity(magic.len());
+
+    fs::File::open(&path)
+      .and_then(|opened| opened.take(magic.len() as u64).read_to_end(&mut header))
+      .map_err(|error| IngestError::io(&path, error))?;
+
+    Ok(header == magic)
   }
 }
 

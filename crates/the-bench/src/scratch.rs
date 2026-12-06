@@ -45,6 +45,18 @@ impl Scratch {
       .map_err(io(parent))
   }
 
+  /// The folder a run with no store keeps the compute runtime's tuning state in, beside the scratch folders. Its name
+  /// carries [`SCRATCH_PREFIX`]: what it holds is scratch, which the store's sweep of `tmp/` may remove.
+  ///
+  /// # Errors
+  ///
+  /// [`BenchError::NoScratch`] outside a workspace and without `THE_STORE`.
+  pub(crate) fn tuning(&self) -> Result<PathBuf, BenchError> {
+    let parent = self.parent.as_deref().ok_or(BenchError::NoScratch)?;
+
+    Ok(parent.join(format!("{SCRATCH_PREFIX}compute")))
+  }
+
   /// A fresh, empty store, removed when dropped. It is on the same disk as the real store.
   ///
   /// # Errors

@@ -4,63 +4,163 @@
 """thought_embeddings: thought embeddings from brain recordings, built natively in Rust."""
 
 import typing
-from typing import Final, final
+from os import PathLike
+from typing import Final, Literal, final
 
+from thought_embeddings import DemoWorkspaceRecord, ObtainRecord
+
+from . import compute as compute
+from . import dash as dash
 from . import ingest as ingest
 from . import ir as ir
+from . import models as models
+from . import nn as nn
+from . import runs as runs
 from . import store as store
+from . import text as text
+from . import train as train
 from . import verdict as verdict
 from . import view as view
+from . import weights as weights
 from . import zuco as zuco
+from .store import Store
 
 __all__ = [
+    'AWAITABLES',
+    'CHOICES',
+    'LogLevel',
     '__version__',
-    'CrateStatus',
+    'Cancel',
+    'Task',
     '_dotenv_values',
-    'crates',
+    'demo_workspace',
     'init_logging',
+    'obtain',
+    'start_demo_workspace',
+    'start_obtain',
+    'compute',
+    'dash',
     'ingest',
     'ir',
+    'models',
+    'nn',
+    'runs',
     'store',
+    'text',
+    'train',
     'verdict',
     'view',
+    'weights',
     'zuco',
 ]
+
+AWAITABLES: Final[list[tuple[str, str, str, str, str]]]
+"""Every long call with an awaitable form: `(module, name, sync, native, form)`, `form` being `core`, `thread` or
+`either`; what `the.aio` is rendered from.
+"""
+
+CHOICES: Final[list[tuple[str, str, list[str]]]]
+"""Every closed set with a type alias: `(module, alias, names)`, `module` dotted from the native module
+(`_native.view`).
+"""
+
+type LogLevel = Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR']
+"""A level `init_logging` takes."""
 
 __version__: Final[str]
 """The package version."""
 
 @final
-class CrateStatus:
-    """Where one crate stands against the implementation plan.
+class Cancel:
+    """A flag that stops the calls it is passed to: fire it from any thread, or from a callback, and they end early.
+
+    A long call given `cancel=` runs on a child of it, so firing it stops the call, while Ctrl-C during the call fires
+    only the call's own child and never a `Cancel` other calls share. A stopped call raises what it raises when
+    interrupted (a store cancellation is `StoreError`). Once fired, a `Cancel` stays fired.
 
     Example:
-        >>> status = {crate.name: crate for crate in thought_embeddings.crates()}
-        >>> status['the-store'].built
-        True
+        >>> shared = thought_embeddings.Cancel()
+        >>> job = shared.child()
+        >>> shared.cancel()
+        >>> job.cancelled, shared.cancelled
+        (True, True)
     """
-    def __repr__(self, /) -> str:
-        """The status as Python would spell its constructor call: name, phase and whether it is built.
-
-        Returns:
-            str: The text, with Python's quoting and `True`/`False`.
+    def __new__(cls, /) -> Cancel:
+        """Creates a flag that is not fired.
 
         Example:
-            >>> thought_embeddings.crates()[0]
-            CrateStatus(name='the-store', phase=0, built=True)
+            >>> thought_embeddings.Cancel().cancelled
+            False
+        """
+    def __repr__(self, /) -> str:
+        """The flag as Python would spell it, with whether it has fired.
+
+        Returns:
+            str: The text.
+
+        Example:
+            >>> thought_embeddings.Cancel()
+            Cancel(cancelled=False)
+        """
+    def cancel(self, /) -> None:
+        """Fires the flag: every call running on it, or on a child of it, stops; firing it again does nothing more.
+
+        Example:
+            >>> cancel = thought_embeddings.Cancel()
+            >>> cancel.cancel()
+            >>> cancel.cancelled
+            True
         """
     @property
-    def built(self, /) -> bool:
-        """Whether that phase's gate has passed."""
-    @property
-    def name(self, /) -> str:
-        """The crate's name, for example `the-store`."""
-    @property
-    def phase(self, /) -> int:
-        """The implementation phase that builds it."""
-    @property
-    def summary(self, /) -> str:
-        """One line on what the crate does."""
+    def cancelled(self, /) -> bool:
+        """Whether the flag, or its parent, has fired; once True, it stays True."""
+    def child(self, /) -> Cancel:
+        """A new flag that fires when this one does; firing the child leaves this one alone.
+
+        Returns:
+            Cancel: The child; already fired when this one is.
+
+        Example:
+            >>> parent = thought_embeddings.Cancel()
+            >>> parent.child().cancel()
+            >>> parent.cancelled
+            False
+        """
+
+@final
+class Task:
+    """A long call started from asyncio: its result and its stop, as futures of the loop it was started on.
+
+    A `start_<name>` call returns one at once; the call's body runs off the loop and the result arrives on the loop's
+    thread. To stop it, fire the `Cancel` passed in. A Task belongs to the process that started it: a forked child
+    never sees its parent's Tasks complete.
+
+    Example:
+        >>> async def main():
+        ...     task = _native.ingest.start_source_index(store, 'zuco1')
+        ...     return (await task.result())['dataset']
+        >>> asyncio.run(main())
+        'zuco1'
+    """
+    def __repr__(self, /) -> str:
+        """The Task's call and slot.
+
+        Returns:
+            str: The text.
+        """
+    def result(self, /) -> typing.Awaitable[object]:
+        """The call's value, or its error, once the job has ended.
+
+        Returns:
+            Awaitable[object]: An `asyncio.Future` of the loop the Task was started on; the same future on every call.
+        """
+    def stopped(self, /) -> typing.Awaitable[None]:
+        """Resolves once the job has stopped, whether or not anything awaits its result.
+
+        Returns:
+            Awaitable[None]: An `asyncio.Future` of the loop the Task was started on, resolved with None; the same
+            future on every call.
+        """
 
 def _dotenv_values() -> list[tuple[str, str]]:
     """Reads the workspace's `.env` file without changing the environment; the package applies it at import.
@@ -81,23 +181,35 @@ def _dotenv_values() -> list[tuple[str, str]]:
         True
     """
 
-def crates() -> list[CrateStatus]:
-    """Lists where every crate stands against the implementation plan.
+def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> DemoWorkspaceRecord:
+    """Writes a small workspace of synthetic data in which a plan, a run and text targets work, with no download.
+
+    The folder gets a catalogue with the experiments `demo` and `demo-trials`, a registry with the tiny text encoder
+    `tiny-bert`, and a store holding the datasets `demo` and `demo-trials` and the model's files. The catalogue and the
+    registry are found from the working directory, so work inside it (`contextlib.chdir`) and pass its store.
+
+    Args:
+        root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+        cancel (Cancel | None): The flag the call runs under; the writer is short and takes no token, so it runs to its
+            end.
 
     Returns:
-        list[CrateStatus]: One `CrateStatus` per library crate, in phase order.
+        DemoWorkspaceRecord: A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials`
+        experiment and dataset.
+
+    Raises:
+        OSError: A file or folder could not be written.
+        StoreError: The store failed.
+        IrError: A synthetic dataset could not be built.
+        ModelError: The registry or the model's files were refused.
+        KeyboardInterrupt: The work was interrupted.
 
     Example:
-        >>> [crate.name for crate in thought_embeddings.crates()][:2]
-        ['the-store', 'the-ir']
+        >>> _native.demo_workspace(tempfile.mkdtemp())['model']
+        'tiny-bert'
     """
 
-def init_logging(
-    level: typing.Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR'] = 'INFO',
-    *,
-    color: bool | None = None,
-    forward: bool = True,
-) -> bool:
+def init_logging(level: LogLevel = 'INFO', *, color: bool | None = None, forward: bool = True) -> bool:
     """Installs the package's logging once per process, sending the Rust crates' events to Python's `logging`.
 
     Events from the Rust crates at `level` and above (INFO: one per file or stage, never per sample) are handed to
@@ -109,10 +221,10 @@ def init_logging(
     `sys.unraisablehook` and never interrupts the Rust work.
 
     Args:
-        level (Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR']): The most detail the Rust crates emit when
-            `$THE_LOG` is unset: `'INFO'` (the default), `'DEBUG'`, `'TRACE'`, or `'WARNING'` for warnings and errors
-            only. `'ERROR'` is the same as `'WARNING'`, since the Rust side has no errors-only level; set the Python
-            logger's level to drop warnings too. Case does not matter, and `'WARN'` is accepted for `'WARNING'`.
+        level (LogLevel): The most detail the Rust crates emit when `$THE_LOG` is unset: `'INFO'` (the default),
+            `'DEBUG'`, `'TRACE'`, or `'WARNING'` for warnings and errors only. `'ERROR'` is the same as `'WARNING'`,
+            since the Rust side has no errors-only level; set the Python logger's level to drop warnings too. Case does
+            not matter, and `'WARN'` is accepted for `'WARNING'`.
         color (bool | None): Colour on stderr: `True`, `False`, or `None` to colour a terminal unless `$NO_COLOR` is
             set. Used only with `forward=False`.
         forward (bool): Send events to Python's `logging` (the default) rather than printing them to stderr.
@@ -128,4 +240,88 @@ def init_logging(
         >>> logging.basicConfig(level=logging.INFO)
         >>> thought_embeddings.init_logging()
         True
+    """
+
+def obtain(
+    store: Store,
+    *,
+    datasets: typing.Sequence[str],
+    models: typing.Sequence[str],
+    build: bool = True,
+    token: str | None = None,
+    cancel: Cancel | None = None,
+) -> ObtainRecord:
+    """Fetches (and, with `build`, builds) some datasets and fetches some models, in one call on one network budget.
+
+    Every id and name is looked up before the first request, so an unknown one sends nothing. The datasets' legs and
+    the models' leg run side by side; an id or name given twice is obtained once. Ctrl-C stops the call with the
+    finished files kept.
+
+    Args:
+        store (Store): The store everything becomes artifacts of.
+        datasets (Sequence[str]): The dataset ids, such as `'zuco1'`.
+        models (Sequence[str]): The model names, as the registry lists them.
+        build (bool): Build each dataset as its files land.
+        token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        ObtainRecord: A record: `datasets`, one per id in order with its `id`, `fetched` (as `ingest.fetch` returns it)
+        and `built` (as `ingest.build(dataset_index=True)` returns it, or None without `build`), and `models`, one per
+        name as `models.fetch` returns it.
+
+    Raises:
+        IngestError: A dataset id has no adapter, or its fetch or build failed.
+        ModelError: A model is unknown, or its fetch failed.
+        StoreError: The store failed, or the call was stopped.
+        KeyboardInterrupt: The call was interrupted.
+
+    Example:
+        >>> _native.obtain(store, datasets=[], models=[])
+        {'datasets': [], 'models': []}
+    """
+
+def start_demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> Task:
+    """Starts `demo_workspace` and returns its `Task` at once: the workspace is written on a Task thread.
+
+    It takes `demo_workspace`'s arguments and its result is `demo_workspace`'s, from the running loop.
+
+    Args:
+        root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+        cancel (Cancel | None): The flag the call runs under; fired before the Task starts, the writer never runs.
+
+    Returns:
+        Task: The Task, whose result is the record `demo_workspace` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_obtain(
+    store: Store,
+    *,
+    datasets: typing.Sequence[str],
+    models: typing.Sequence[str],
+    build: bool = True,
+    token: str | None = None,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `obtain` and returns its `Task` at once: the legs run on the async runtime, holding no thread.
+
+    The ids and names are looked up on a file lane of the runtime, then every leg is awaited. It takes `obtain`'s
+    arguments and its result is `obtain`'s, from the running loop.
+
+    Args:
+        store (Store): The store everything becomes artifacts of.
+        datasets (Sequence[str]): The dataset ids.
+        models (Sequence[str]): The model names.
+        build (bool): Build each dataset as its files land.
+        token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the call when fired.
+
+    Returns:
+        Task: The Task, whose result is the record `obtain` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
     """

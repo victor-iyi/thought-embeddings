@@ -1,12 +1,14 @@
 //! [`PieceCounts`]: sub-word piece counts per word of each stimulus, and the signatures floors compare.
 
 use std::collections::HashMap;
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use the_store::Closed;
 
 /// Which signature of a stimulus's piece counts a floor compares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// `ALL` lists every kind, coarsest first; a kind's name is its serde name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum SignatureKind {
   /// The total number of pieces.
@@ -15,21 +17,6 @@ pub enum SignatureKind {
   Multiset,
   /// The per-word counts in order.
   Profile,
-}
-
-impl SignatureKind {
-  /// Every kind, coarsest first.
-  pub const ALL: [Self; 3] = [Self::Total, Self::Multiset, Self::Profile];
-}
-
-impl fmt::Display for SignatureKind {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(match self {
-      Self::Total => "total",
-      Self::Multiset => "multiset",
-      Self::Profile => "profile",
-    })
-  }
 }
 
 /// Sub-word piece counts per word, per stimulus; zero counts (padding) are dropped on insertion.

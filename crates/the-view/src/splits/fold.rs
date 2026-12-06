@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rayon::prelude::*;
 
-use super::spec::{Exclusion, Fold, Overlap, Protocol, Role, Skipped, Split};
+use super::spec::{Exclusion, Fold, GROUP_JOIN, Overlap, Protocol, Role, STIMULI_FOLD, Skipped, Split};
 use super::unit_column::{self, NONE};
 use super::units::{Names, UnitTable};
 use crate::error::ViewError;
@@ -13,57 +13,60 @@ use crate::error::ViewError;
 /// What one fold's roles come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Plan {
-  /// The held-out subject's index.
+  /// The held-out subject's index: the first of the group under [`Protocol::HoldOutGroups`], [`NONE`] under
+  /// [`Protocol::HoldOutStimuli`].
   pub(super) held_out: u32,
+  /// Every held-out subject's index, sorted: `[held_out]`, the group under [`Protocol::HoldOutGroups`], or none under
+  /// [`Protocol::HoldOutStimuli`].
+  pub(super) group: Vec<u32>,
   /// The training task's index, or [`NONE`].
   pub(super) task: u32,
-  /// The two validation subjects' indexes.
+  /// The two validation subjects' indexes; [`NONE`] under [`Protocol::HoldOutStimuli`].
   pub(super) validation: [u32; 2],
-  /// The held-out ([`Protocol::LosoStimulus`]) or calibration ([`Protocol::Enrollment`]) stimuli, sorted.
+  /// The held-out ([`Protocol::LosoStimulus`], [`Protocol::HoldOutStimuli`]) or calibration ([`Protocol::Enrollment`])
+  /// stimuli, sorted.
   pub(super) chosen: Vec<u32>,
+  /// The validation stimuli under [`Protocol::HoldOutStimuli`], sorted; empty for the others.
+  pub(super) validating: Vec<u32>,
 }
 
 // One hop, not transitive: a stimulus near a near-duplicate of a chosen one is not marked. That is what the promise
 // needs (no stimulus on the other side is near a chosen one), and a chain would grow with the threshold's noise.
 /// A fold's stimuli as flags: chosen, and the others that share a chosen one's canonical text or are its
-/// near-duplicates.
+/// near-duplicates; the same for the validation stimuli of [`Protocol::HoldOutStimuli`].
 pub(super) struct Marks {
   /// Whether each stimulus is chosen.
   pub(super) chosen: Vec<bool>,
   /// Whether each stimulus shares a chosen one's canonical text or is its near-duplicate, and is not chosen.
   pub(super) near: Vec<bool>,
+  /// Whether each stimulus validates; empty when none does.
+  validating: Vec<bool>,
+  /// Whether each stimulus is a twin of a validation one, and does not validate; empty when none validates.
+  near_validating: Vec<bool>,
 }
 
 impl Marks {
   /// The marks of `chosen` over `table`'s stimuli; empty when none is chosen.
   pub(super) fn new(chosen: &[u32], table: &UnitTable) -> Self {
-    if chosen.is_empty() {
-      return Self {
-        chosen: Vec::new(),
-        near: Vec::new(),
-      };
+    let (chosen, near) = flags(chosen, table);
+
+    Self {
+      chosen,
+      near,
+      validating: Vec::new(),
+      near_validating: Vec::new(),
     }
+  }
 
-    let classes = table.classes();
-    let (mut flags, mut chosen_class) = (vec![false; table.stimuli], vec![false; table.stimuli]);
+  /// The marks of a plan's chosen stimuli and of its validation stimuli.
+  pub(super) fn of(plan: &Plan, table: &UnitTable) -> Self {
+    let (validating, near_validating) = flags(&plan.validating, table);
 
-    for &s in chosen {
-      flags[s as usize] = true;
-      chosen_class[classes[s as usize] as usize] = true;
+    Self {
+      validating,
+      near_validating,
+      ..Self::new(&plan.chosen, table)
     }
-
-    let mut near: Vec<bool> = (0..table.stimuli)
-      .into_par_iter()
-      .map(|s| !flags[s] && chosen_class[classes[s] as usize])
-      .collect();
-
-    for &s in chosen {
-      for &n in table.neighbours(s) {
-        near[n as usize] |= !flags[n as usize];
-      }
-    }
-
-    Self { chosen: flags, near }
   }
 
   /// Whether stimulus `s` is chosen; false for [`NONE`].
@@ -74,6 +77,77 @@ impl Marks {
   /// Whether stimulus `s` is a near-duplicate of a chosen one; false for [`NONE`].
   fn near(&self, s: u32) -> bool {
     self.near.get(s as usize).copied().unwrap_or(false)
+  }
+
+  /// Whether stimulus `s` validates; false for [`NONE`].
+  fn validating(&self, s: u32) -> bool {
+    self.validating.get(s as usize).copied().unwrap_or(false)
+  }
+
+  /// Whether stimulus `s` is a twin of a validation stimulus; false for [`NONE`].
+  fn near_validating(&self, s: u32) -> bool {
+    self.near_validating.get(s as usize).copied().unwrap_or(false)
+  }
+}
+
+/// Per stimulus of `table`, whether it is one of `picked`, and whether it is a twin of one (an equal canonical text,
+/// or a near-duplicate) without being picked; both empty when nothing is picked.
+fn flags(picked: &[u32], table: &UnitTable) -> (Vec<bool>, Vec<bool>) {
+  if picked.is_empty() {
+    return (Vec::new(), Vec::new());
+  }
+
+  let classes = table.classes();
+  let (mut flags, mut picked_class) = (vec![false; table.stimuli], vec![false; table.stimuli]);
+
+  for &s in picked {
+    flags[s as usize] = true;
+    picked_class[classes[s as usize] as usize] = true;
+  }
+
+  let mut near: Vec<bool> = (0..table.stimuli)
+    .into_par_iter()
+    .map(|s| !flags[s] && picked_class[classes[s] as usize])
+    .collect();
+
+  for &s in picked {
+    for &n in table.neighbours(s) {
+      near[n as usize] |= !flags[n as usize];
+    }
+  }
+
+  (flags, near)
+}
+
+impl Plan {
+  /// Whether subject `s` is held out.
+  pub(super) fn holds_out(&self, s: u32) -> bool {
+    self.group.binary_search(&s).is_ok()
+  }
+
+  /// The name of what the fold holds out: the subject, the group's subjects joined by [`GROUP_JOIN`], or
+  /// [`STIMULI_FOLD`] when it holds no subject out.
+  pub(super) fn name(&self, names: &Names) -> String {
+    if self.group.is_empty() {
+      return STIMULI_FOLD.to_owned();
+    }
+
+    let subjects: Vec<&str> = self
+      .group
+      .iter()
+      .map(|&s| names.subjects[s as usize].as_str())
+      .collect();
+
+    subjects.join(GROUP_JOIN)
+  }
+
+  /// The held-out group's subject names under [`Protocol::HoldOutGroups`]; empty for the other protocols.
+  fn group_names(&self, protocol: Protocol, names: &Names) -> Vec<String> {
+    if matches!(protocol, Protocol::HoldOutGroups { .. }) {
+      self.group.iter().map(|&s| names.subjects[s as usize].clone()).collect()
+    } else {
+      Vec::new()
+    }
   }
 }
 
@@ -86,7 +160,18 @@ pub(super) fn role(
 ) -> Result<Role, Exclusion> {
   let (subject, stimulus) = (columns[unit_column::SUBJECT], columns[unit_column::STIMULUS]);
 
-  if subject == plan.held_out {
+  // A stimulus's role, the same for every subject; a test stimulus's twins first, so a twin of both is left out.
+  if matches!(protocol, Protocol::HoldOutStimuli { .. }) {
+    return match stimulus {
+      s if marks.chosen(s) => Ok(Role::Test),
+      s if marks.near(s) => Err(Exclusion::NearHeldOut),
+      s if marks.validating(s) => Ok(Role::Validation),
+      s if marks.near_validating(s) => Err(Exclusion::NearValidation),
+      _ => Ok(Role::Train),
+    };
+  }
+
+  if plan.holds_out(subject) {
     return match protocol {
       Protocol::LosoStimulus { .. } if !marks.chosen(stimulus) => Err(Exclusion::HeldOutOtherStimulus),
       Protocol::Enrollment { .. } if marks.chosen(stimulus) => Ok(Role::Calibration),
@@ -135,7 +220,7 @@ pub(super) fn fold(
   qualifying: &(Vec<u32>, [u64; Exclusion::ALL.len()]),
 ) -> Result<Result<Fold, Skipped>, ViewError> {
   let (columns, names, classes) = (table.columns(), &table.names, table.classes());
-  let marks = Marks::new(&plan.chosen, table);
+  let marks = Marks::of(plan, table);
   let transfer = split.protocol == Protocol::TransferTask;
 
   // What the pass over the units fills: counts per role and reason, and each subject's and stimulus's roles as bits.
@@ -143,7 +228,8 @@ pub(super) fn fold(
   let mut excluded = qualifying.1;
   let mut subject_roles = vec![0_u8; names.subjects.len()];
   let mut stimulus_roles = vec![0_u8; table.stimuli];
-  let mut near_left = vec![false; if plan.chosen.is_empty() { 0 } else { table.stimuli }];
+  let picked = !(plan.chosen.is_empty() && plan.validating.is_empty());
+  let mut near_left = vec![false; if picked { table.stimuli } else { 0 }];
   let mut test_by_task = vec![vec![false; table.stimuli]; if transfer { names.tasks.len() } else { 0 }];
 
   for &u in &qualifying.0 {
@@ -178,47 +264,15 @@ pub(super) fn fold(
 
   if let Some(reason) = unusable(split.protocol, plan, &units, &subject_roles, names) {
     return Ok(Err(Skipped {
-      held_out: name(plan.held_out),
+      held_out: plan.name(names),
       task,
       reason,
     }));
   }
 
-  let (train, validation, test, calibration) = (
-    Role::Train.bit(),
-    Role::Validation.bit(),
-    Role::Test.bit(),
-    Role::Calibration.bit(),
-  );
+  let every_subject = matches!(split.protocol, Protocol::HoldOutStimuli { .. });
 
-  let crossed = subject_roles.iter().enumerate().any(|(s, &roles)| {
-    let held_out = s == plan.held_out as usize;
-
-    (roles & (train | validation | test)).count_ones() > 1
-      || (held_out && roles & (train | validation) != 0)
-      || (!held_out && roles & (test | calibration) != 0)
-  });
-
-  let leaked = matches!(split.protocol, Protocol::LosoStimulus { .. })
-    && stimulus_roles
-      .par_iter()
-      .any(|&r| r & test != 0 && r & (train | validation) != 0);
-
-  let mixed = stimulus_roles.iter().any(|&r| r & test != 0 && r & calibration != 0);
-
-  let near = match split.protocol {
-    Protocol::LosoStimulus { .. } => near_across(table, &stimulus_roles, test, train | validation),
-    Protocol::Enrollment { .. } => near_across(table, &stimulus_roles, calibration, test),
-    Protocol::Loso | Protocol::TransferTask => false,
-  };
-
-  if crossed || leaked || mixed || near {
-    return Err(ViewError::Request(format!(
-      "fold of {} breaks its protocol: subjects crossed {crossed}, test stimuli seen in training {leaked}, calibration \
-       and test share stimuli {mixed}, a near-duplicate or an equal text across the divide {near}",
-      name(plan.held_out)
-    )));
-  }
+  check_divide(plan, split.protocol, table, &subject_roles, &stimulus_roles, names)?;
 
   let overlap = if transfer {
     overlaps(&test_by_task, &stimulus_roles, classes, table, plan.task)
@@ -227,11 +281,17 @@ pub(super) fn fold(
   };
 
   Ok(Ok(Fold {
-    held_out: name(plan.held_out),
+    held_out: plan.name(names),
+    group: plan.group_names(split.protocol, names),
     task,
-    validation: plan.validation.iter().map(|&s| name(s)).collect(),
+    validation: plan
+      .validation
+      .iter()
+      .filter(|&&s| s != NONE)
+      .map(|&s| name(s))
+      .collect(),
     train: (0..names.subjects.len())
-      .filter(|&s| subject_roles[s] & train != 0)
+      .filter(|&s| subject_roles[s] & Role::Train.bit() != 0)
       .map(|s| names.subjects[s].clone())
       .collect(),
     units,
@@ -244,7 +304,75 @@ pub(super) fn fold(
       .collect(),
     near_duplicates: near_left.iter().filter(|&&n| n).count() as u64,
     overlap,
+    every_subject,
   }))
+}
+
+/// Checks the roles a fold's pass gave against its protocol: no subject on both sides of the divide (unless the
+/// protocol places stimuli), no test stimulus seen in training, no stimulus shared by calibration and test (or by
+/// validation and train when every subject is in every role), and no near-duplicate across the divide.
+///
+/// # Errors
+///
+/// [`ViewError::Request`] naming which promise broke.
+fn check_divide(
+  plan: &Plan,
+  protocol: Protocol,
+  table: &UnitTable,
+  subject_roles: &[u8],
+  stimulus_roles: &[u8],
+  names: &Names,
+) -> Result<(), ViewError> {
+  let (train, validation, test, calibration) = (
+    Role::Train.bit(),
+    Role::Validation.bit(),
+    Role::Test.bit(),
+    Role::Calibration.bit(),
+  );
+
+  let every_subject = matches!(protocol, Protocol::HoldOutStimuli { .. });
+
+  // Held-out stimuli place stimuli, not subjects: every subject is in every role, and the stimuli are checked below.
+  let crossed = !every_subject
+    && subject_roles.iter().enumerate().any(|(s, &roles)| {
+      let held_out = u32::try_from(s).is_ok_and(|s| plan.holds_out(s));
+
+      (roles & (train | validation | test)).count_ones() > 1
+        || (held_out && roles & (train | validation) != 0)
+        || (!held_out && roles & (test | calibration) != 0)
+    });
+
+  let leaked = matches!(
+    protocol,
+    Protocol::LosoStimulus { .. } | Protocol::HoldOutStimuli { .. }
+  ) && stimulus_roles
+    .par_iter()
+    .any(|&r| r & test != 0 && r & (train | validation) != 0);
+
+  let mixed = stimulus_roles
+    .iter()
+    .any(|&r| (r & test != 0 && r & calibration != 0) || (every_subject && r & validation != 0 && r & train != 0));
+
+  let near = match protocol {
+    Protocol::LosoStimulus { .. } => near_across(table, stimulus_roles, test, train | validation),
+    Protocol::HoldOutStimuli { .. } => {
+      near_across(table, stimulus_roles, test, train | validation)
+        || near_across(table, stimulus_roles, validation, train)
+    }
+    Protocol::Enrollment { .. } => near_across(table, stimulus_roles, calibration, test),
+    Protocol::Loso | Protocol::TransferTask | Protocol::HoldOutGroups { .. } => false,
+  };
+
+  if crossed || leaked || mixed || near {
+    return Err(ViewError::Request(format!(
+      "fold of {} breaks its protocol: subjects crossed {crossed}, test stimuli seen in training {leaked}, calibration \
+       and test (or validation and train) share stimuli {mixed}, a near-duplicate or an equal text across the divide \
+       {near}",
+      plan.name(names)
+    )));
+  }
+
+  Ok(())
 }
 
 /// Whether a stimulus in a `side` role shares its canonical text with, or is a near-duplicate of, a stimulus in an
@@ -309,7 +437,7 @@ pub(super) fn unusable(
   let silent: Vec<&str> = plan
     .validation
     .iter()
-    .filter(|&&s| subject_roles[s as usize] & Role::Validation.bit() == 0)
+    .filter(|&&s| s != NONE && subject_roles[s as usize] & Role::Validation.bit() == 0)
     .map(|&s| names.subjects[s as usize].as_str())
     .collect();
 

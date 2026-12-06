@@ -7,8 +7,8 @@ use the_adapter::{Adapter, IngestError, Job, Lowering, Unit};
 use the_store::Cancel;
 
 use super::{CheckedDemo, Reply, Seen, Server, lower_text};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::net::Client;
+use crate::test_support::TestResult;
 
 /// The unit `S1.csv` of subject `S1`.
 fn unit() -> Unit {
@@ -140,13 +140,30 @@ fn the_server_remembers_a_requests_path_its_range_and_every_coding_it_accepts() 
 #[test]
 fn a_host_of_files_answers_any_other_path_with_a_404_and_counts_every_request() -> TestResult {
   let server = Server::files([("x.csv", "0123456789")])?;
-  let missing = ureq::get(&format!("{}/y.csv", server.address())).call();
+  let (missing, whole) = (
+    format!("{}/y.csv", server.address()),
+    format!("{}/x.csv", server.address()),
+  );
+  let cancel = Cancel::new();
 
-  assert!(matches!(missing, Err(ureq::Error::StatusCode(404))), "{missing:?}");
+  let flag = cancel.clone();
+  let missing = the_io::block_on(
+    async move { Client::shared().get_bytes(&missing, 64, &flag).await },
+    &cancel,
+  )?;
 
-  let whole = ureq::get(&format!("{}/x.csv", server.address())).call()?;
+  assert!(
+    matches!(&missing, Err(IngestError::Fetch { reason, .. }) if reason.contains("404")),
+    "{missing:?}"
+  );
 
-  assert_eq!(whole.into_body().read_to_string()?, "0123456789");
+  let flag = cancel.clone();
+  let whole = the_io::block_on(
+    async move { Client::shared().get_bytes(&whole, 64, &flag).await },
+    &cancel,
+  )??;
+
+  assert_eq!(&whole[..], b"0123456789");
   assert_eq!(server.seen().len(), 2);
 
   Ok(())

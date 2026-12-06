@@ -3,17 +3,13 @@
 
 mod common;
 
-use std::error::Error;
-
+use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};
 use the_store::Cancel;
 use the_verdict::{
   Cosine, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, LosoSummary, MetricName, Precomputed, ReadingColumns,
   Readings, ScoreSource, Scorecard, ScoringContext, VerdictError, evaluate, rank, scorecard,
 };
-
-/// The result type of these tests.
-type TestResult = Result<(), Box<dyn Error>>;
 
 /// Scores the readings of `subject` against everyone else's on a cross-reader gallery with the default floors.
 fn held_out(cohort: &common::Cohort, subject: &str, spec: GallerySpec, fit: Fit) -> Result<Scorecard, VerdictError> {
@@ -54,8 +50,9 @@ fn a_trial_gallery_scores_class_labels_as_stimuli() -> TestResult {
   assert!(top1.value > 0.9, "a planted class signal: {}", top1.value);
   assert!(top1.p.is_some_and(|p| p < 1e-10));
 
-  // No trial has a word count, so every length floor ties all candidates and scores exactly chance.
-  assert_eq!(top1.floors.len(), 3);
+  // No trial has a word count nor a position, so every length floor and the position floor tie all candidates and
+  // score exactly chance.
+  assert_eq!(top1.floors.len(), 4);
 
   for outcome in &top1.floors {
     assert!((outcome.value - top1.chance).abs() < 1e-12, "{outcome}");
@@ -66,14 +63,14 @@ fn a_trial_gallery_scores_class_labels_as_stimuli() -> TestResult {
 }
 
 #[test]
-fn a_reading_gallery_excludes_queries_whose_band_loses_the_truth() -> TestResult {
-  // The last subject reads sentence 0 as two words longer than everyone else.
+fn a_reading_gallery_bins_stimulus_lengths_so_a_readers_own_count_never_loses_the_truth() -> TestResult {
+  // The last subject reads sentence 0 as two words longer than everyone else; the bins take each stimulus's median.
   let cohort = reading_cohort(4, 12, 0.5)?;
 
   for (spec, excluded) in [
     (GallerySpec::CrossReader, 0),
-    (GallerySpec::CrossReaderLengthBand { tol: 0 }, 1),
-    (GallerySpec::CrossReaderLengthBand { tol: 1 }, 1),
+    (GallerySpec::CrossReaderLengthBand { tol: 0 }, 0),
+    (GallerySpec::CrossReaderLengthBand { tol: 1 }, 0),
     (GallerySpec::CrossReaderLengthBand { tol: 2 }, 0),
   ] {
     let card = held_out(&cohort, "Z03", spec, Fit::None)?;

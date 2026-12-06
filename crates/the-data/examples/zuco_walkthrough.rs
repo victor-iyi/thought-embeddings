@@ -48,10 +48,10 @@ fn main() -> Result<()> {
     return Ok(());
   };
 
-  let work = common::scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
 
   // 1. Write the results file in the corpus's own format, into a source folder.
-  let source = work.path().join(corpus.dataset);
+  let source = work.path().join(corpus.dataset.as_str());
   fs::create_dir_all(&source)?;
 
   let name = if corpus.dataset == zuco1::DATASET {
@@ -177,7 +177,7 @@ fn parse_arguments() -> Result<Option<&'static Corpus>> {
     }
   }
 
-  match CORPORA.into_iter().find(|c| c.dataset == dataset) {
+  match CORPORA.into_iter().find(|c| c.dataset == dataset.as_str()) {
     Some(corpus) => Ok(Some(corpus)),
     None => bail!("--dataset must be zuco1 or zuco2, not {dataset:?}"),
   }

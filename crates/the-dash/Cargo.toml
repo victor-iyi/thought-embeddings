@@ -1,0 +1,62 @@
+[package]
+name = "the-dash"
+description = "The live dashboard: an axum HTTP server on the shared async runtime, its API, stream and control, and device readings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+the-store.workspace = true
+the-runs.workspace = true
+the-verdict.workspace = true
+# The space pages read the lens's artifacts: their kinds, the labels' recipe and their JSON heads; nothing that computes.
+the-lens.workspace = true
+rayon.workspace = true
+the-hub.workspace = true
+# The Signals page reads THE-IR's recordings, and the spectrogram and band power beside the views' band kernel.
+the-ir.workspace = true
+the-view.workspace = true
+serde.workspace = true
+# `raw_value`: scorecards and events are served as the JSON they were stored as (`Box<RawValue>`).
+serde_json = { workspace = true, features = ["raw_value"] }
+blake3.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sysinfo.workspace = true
+# Loads NVIDIA's library at run time and fails softly without it, so it is here on every target.
+nvml-wrapper.workspace = true
+# The server moves onto the one runtime: axum serves the routes, tokio and the-io run it, and `futures-util` builds
+# the streamed bodies (already in the lock through the-io and axum).
+axum.workspace = true
+# `process`: the jobs the page starts are children whose output is read through pipes on the runtime.
+tokio = { workspace = true, features = ["process"] }
+the-io.workspace = true
+futures-util.workspace = true
+
+# `statvfs`: the free space of the file system that holds the store, for the disk warning; `signal` and `process`:
+# a job's process group paused, resumed and stopped.
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs", "signal", "process"] }
+
+# Apple silicon's power and GPU readings.
+[target.'cfg(target_os = "macos")'.dependencies]
+macmon.workspace = true
+
+[features]
+# Synthetic stores for the pages that read THE-IR and the lens (`the_dash::testing`): the example server, the
+# benchmarks and the tests build on them. Never in the shipped binary.
+testing = []
+
+[dev-dependencies]
+# The crate's own tests and examples use its synthetic stores.
+the-dash = { workspace = true, features = ["testing"] }
+# The tests serve synthetic runs and the fixture registry behind the two crates' `testing` features.
+the-runs = { workspace = true, features = ["testing"] }
+the-hub = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

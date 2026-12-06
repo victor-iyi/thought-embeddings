@@ -58,11 +58,32 @@ pub(crate) fn clip(text: &str, width: usize) -> String {
   text.chars().take(width).collect()
 }
 
+/// The next step for a run that is not finished: where to see it, and how a stopped one continues.
+///
+/// # Examples
+///
+/// `the embed` and `the weights export` attach it; the test `unfinished_names_the_run_in_both_commands` shows it.
+pub(crate) fn unfinished(run: &the::store::Key) -> String {
+  let id = the::runs::pins::id(run);
+
+  format!("`the runs show {id}` says where it stands; a stopped run continues with `the train resume {id}`")
+}
+
 #[cfg(test)]
 mod tests {
   use proptest::prelude::*;
 
-  use super::{clip, human_bytes, write_json};
+  use super::{clip, human_bytes, unfinished, write_json};
+
+  #[test]
+  fn unfinished_names_the_run_in_both_commands() {
+    let run = the::store::Key::from_bytes([7; 32]);
+    let hint = unfinished(&run);
+    let id = the::runs::pins::id(&run);
+
+    assert!(hint.contains(&format!("the runs show {id}")), "{hint}");
+    assert!(hint.contains(&format!("the train resume {id}")), "{hint}");
+  }
 
   #[test]
   fn json_is_pretty_printed_and_ends_with_one_newline() -> serde_json::Result<()> {

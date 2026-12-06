@@ -1,0 +1,53 @@
+line-length = 120
+target-version = "py314"
+# Notebooks are linted and formatted like any module, and so are the `.ipy` files a notebook's setup cell runs.
+extend-include = ["*.ipynb", "*.ipy"]
+extension = { ipy = "python" }
+
+# The Colab support package and the files the setup cells run inside the runtime's own interpreter, which is older
+# than 3.14 and not ours to choose, so they are checked against the oldest Python a Colab runtime ships.
+[per-file-target-version]
+"support/the_colab/**" = "py312"
+"tools/bootstrap.py" = "py312"
+"tools/bootstrap.ipy" = "py312"
+# The host package's tests run in that interpreter too (and the shared conftest with them).
+"tests/the_colab/**" = "py312"
+"tests/conftest.py" = "py312"
+
+[format]
+quote-style = "single"
+skip-magic-trailing-comma = false
+
+[lint]
+select = [
+  # PyLint
+  "PL",
+  # PyFlakes
+  "F",
+  # Isort
+  "I",
+  # Pyupgrade: the newest syntax the 3.14 target allows (PEP 695 aliases, PEP 604 unions, unquoted annotations).
+  "UP",
+  # No line over the limit: the formatter wraps code but leaves comments, docstrings and strings to the writer.
+  "E501",
+  # Docstrings, in Google style: every public module, class and function has one; the summary sits on the opening
+  # quotes, a summary-only docstring is one line, and sections are spelled and indented as the convention has them.
+  "D",
+]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.isort]
+known-first-party = ["thought_embeddings", "the"]
+
+[lint.per-file-ignores]
+# Analysis cells compare against literal expected values by design. A notebook is linted as one module, but its host
+# cells and its child cells run in different interpreters, so a child cell that imports a name the bootstrap or setup
+# cell imported on the host redefines nothing (F811).
+"**/*.ipynb" = ["PLR2004", "F811"]
+# `%run` shows a module docstring of an `.ipy` file as the cell's value, so these open with a comment instead.
+"**/*.ipy" = ["D100"]
+# A test says what it promises by its name; tests compare against literal expected values by design.
+"tests/**" = ["D100", "D101", "D102", "D103", "D104", "PLR2004"]
+

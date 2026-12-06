@@ -1,0 +1,352 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="dashboard-pages-title dashboard-pages-desc">
+  <title id="dashboard-pages-title">The pages of the dashboard and how one opens another</title>
+  <desc id="dashboard-pages-desc">The dashboard's ten rail pages and thumbnails of Now, Runs, Matrix, Run, Compare and Store, where a pointer clicks a run in Now and Run lights, ticks two runs and clicks Compare and Compare lights, then clicks a provenance chip and Store lights on its key, each click leaving its numbered arrow, until all three rest on screen and fade together; a Matrix cell of seeds also opens Compare.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .text-line { stroke: #d1d9e0; stroke-width: 2; stroke-linecap: round; }
+    .ink-line { fill: none; stroke: #1f2328; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-line { fill: none; stroke: #bf8700; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .arch-line { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .arch-fill { fill: #8250df; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .held-line { fill: none; stroke: #bc4c00; stroke-width: 1.8; }
+    .held-tag { fill: #bc4c00; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.data { stroke: #0969da; }
+    .glow.eval { stroke: #1a7f37; }
+    .glow.train { stroke: #bf8700; }
+    .glow.arch { stroke: #8250df; }
+    .pulse { fill: #bf8700; opacity: 0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .label-bg { fill: #ffffff; }
+    .on-accent { fill: #ffffff; }
+    .on-accent-line { fill: none; stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .window { fill: #ffffff; stroke: #d1d9e0; }
+    .bar { fill: #f6f8fa; }
+    .dot { fill: #d1d9e0; }
+    .rail { fill: #f6f8fa; }
+    .icon { fill: none; stroke: #59636e; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+    .thumb { fill: #ffffff; stroke: #d1d9e0; }
+    .row { fill: #f6f8fa; }
+    .tick-box { fill: #ffffff; stroke: #8c959f; }
+    .ticked { fill: #0969da; }
+    .floor-band { fill: #ffebe9; }
+    .chance { stroke: #bc4c00; stroke-width: 1.5; }
+    .ghost { fill: none; stroke: #8c959f; stroke-width: 1.4; stroke-dasharray: 2 3; opacity: 0.7; }
+    .link { fill: none; stroke: #0969da; stroke-width: 1.6; }
+    .link-head { fill: #0969da; }
+    .m0 { fill: #aceebb; } .m1 { fill: #4ac26b; } .m2 { fill: #1a7f37; }
+
+    .cursor { fill: #1f2328; stroke: #ffffff; stroke-width: 1.2; stroke-linejoin: round; }
+    .click { fill: none; stroke: #0969da; stroke-width: 2; }
+
+    /* One loop of 12 s. A pointer clicks a run in Now and Run lights (to 3.4 s); it ticks two runs and clicks
+       Compare, and Compare lights (to 7.4 s); it clicks the provenance chip and Store lights on that key (to 10 s).
+       All three numbered clicks then rest on screen to 11.5 s and fade out together. The still frame shows them all. */
+    .anim { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .pointer { opacity: 0; animation-name: pointer; }
+    @keyframes pointer {
+      0%, 2% { opacity: 0; transform: translate(0px, 0px); } 4%, 9% { opacity: 1; transform: translate(0px, 0px); }
+      27%, 31% { opacity: 1; transform: translate(123px, -12px); } 34%, 37% { opacity: 1; transform: translate(123px, 8px); }
+      43%, 47% { opacity: 1; transform: translate(276px, 48px); }
+      63%, 72% { opacity: 1; transform: translate(38px, 217px); } 76%, 99% { opacity: 0; transform: translate(38px, 217px); } 100% { opacity: 0; transform: translate(0px, 0px); }
+    }
+    .clicking { opacity: 0; transform-box: fill-box; transform-origin: center; }
+    .k1 { animation-name: k1; }
+    @keyframes k1 { 0%, 6% { opacity: 0; transform: scale(0.3); } 7% { opacity: 1; transform: scale(0.6); } 10% { opacity: 0; transform: scale(1.4); } 11%, 100% { opacity: 0; transform: scale(0.3); } }
+    .k2 { animation-name: k2; }
+    @keyframes k2 { 0%, 29% { opacity: 0; transform: scale(0.3); } 30% { opacity: 1; transform: scale(0.6); } 33% { opacity: 0; transform: scale(1.4); } 34%, 100% { opacity: 0; transform: scale(0.3); } }
+    .k3 { animation-name: k3; }
+    @keyframes k3 { 0%, 35% { opacity: 0; transform: scale(0.3); } 36% { opacity: 1; transform: scale(0.6); } 39% { opacity: 0; transform: scale(1.4); } 40%, 100% { opacity: 0; transform: scale(0.3); } }
+    .k4 { animation-name: k4; }
+    @keyframes k4 { 0%, 44% { opacity: 0; transform: scale(0.3); } 45% { opacity: 1; transform: scale(0.6); } 48% { opacity: 0; transform: scale(1.4); } 49%, 100% { opacity: 0; transform: scale(0.3); } }
+    .k5 { animation-name: k5; }
+    @keyframes k5 { 0%, 68% { opacity: 0; transform: scale(0.3); } 69% { opacity: 1; transform: scale(0.6); } 72% { opacity: 0; transform: scale(1.4); } 73%, 100% { opacity: 0; transform: scale(0.3); } }
+    .show1 { animation-name: show1; }
+    @keyframes show1 { 0%, 7% { opacity: 0; } 9%, 95.5% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    .tick1 { animation-name: tick1; }
+    @keyframes tick1 { 0%, 30% { opacity: 0; } 32%, 95.5% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    .tick2 { animation-name: tick2; }
+    @keyframes tick2 { 0%, 36% { opacity: 0; } 38%, 95.5% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    .show2 { animation-name: show2; }
+    @keyframes show2 { 0%, 45% { opacity: 0; } 47%, 95.5% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    .show3 { animation-name: show3; }
+    @keyframes show3 { 0%, 69% { opacity: 0; } 71%, 95.5% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    .lit1 { animation-name: lit1; }
+    @keyframes lit1 { 0%, 8% { opacity: 0; } 10%, 26% { opacity: 1; } 29%, 100% { opacity: 0; } }
+    .lit2 { animation-name: lit2; }
+    @keyframes lit2 { 0%, 46% { opacity: 0; } 48%, 62% { opacity: 1; } 65%, 100% { opacity: 0; } }
+    .lit3 { animation-name: lit3; }
+    @keyframes lit3 { 0%, 70% { opacity: 0; } 72%, 86% { opacity: 1; } 89%, 100% { opacity: 0; } }
+    .num { fill: #0969da; }
+    .num-text { fill: #ffffff; font-size: 11px; font-weight: 700; }
+    .other { fill: none; stroke: #8c959f; stroke-width: 1.4; stroke-dasharray: 4 3; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .text-line { stroke: #3d444d; }
+      .ink-line { stroke: #f0f6fc; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-line { stroke: #d29922; }
+      .train-fill, .pulse { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .arch-line { stroke: #ab7df8; }
+      .arch-fill { fill: #ab7df8; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .alert-line { stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .held-line { stroke: #db6d28; }
+      .held-tag { fill: #db6d28; }
+      .glow.data { stroke: #4493f8; }
+      .glow.eval { stroke: #3fb950; }
+      .glow.train { stroke: #d29922; }
+      .glow.arch { stroke: #ab7df8; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .label-bg { fill: #0d1117; }
+      .on-accent { fill: #0d1117; }
+      .on-accent-line { stroke: #0d1117; }
+
+      .window { fill: #0d1117; stroke: #3d444d; }
+      .bar { fill: #151b23; }
+      .dot { fill: #3d444d; }
+      .rail { fill: #151b23; }
+      .icon { stroke: #9198a1; }
+      .thumb { fill: #0d1117; stroke: #3d444d; }
+      .row { fill: #151b23; }
+      .tick-box { fill: #0d1117; stroke: #656c76; }
+      .ticked { fill: #4493f8; }
+      .floor-band { fill: #25171c; }
+      .chance { stroke: #db6d28; }
+      .ghost { stroke: #656c76; }
+      .link { stroke: #4493f8; }
+      .link-head { fill: #4493f8; }
+      .cursor { fill: #f0f6fc; stroke: #0d1117; }
+      .click { stroke: #4493f8; }
+      .num { fill: #4493f8; }
+      .num-text { fill: #0d1117; }
+      .other { stroke: #656c76; }
+      .m0 { fill: #1b4721; } .m1 { fill: #2ea043; } .m2 { fill: #56d364; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="dashboard-pages-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="dashboard-pages-link" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="link-head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="443" rx="14"/>
+  <g transform="translate(0 -30)">
+  <rect class="window" x="24" y="48" width="912" height="402" rx="10"/>
+  <path class="bar" d="M24.5 58 a9.5 9.5 0 0 1 9.5 -9.5 h892 a9.5 9.5 0 0 1 9.5 9.5 v18 h-911 Z"/>
+  <circle class="dot" cx="40" cy="62" r="4"/><circle class="dot" cx="54" cy="62" r="4"/><circle class="dot" cx="68" cy="62" r="4"/>
+  <rect class="rail" x="25" y="77" width="126" height="372"/>
+  <g transform="translate(38 88)"><path class="icon" d="M1.5 8.5h3l2-5 3 9 2-4h3"/></g>
+  <text class="ink sans small" x="64" y="100">Now</text>
+  <g transform="translate(38 122)"><path class="icon" d="M2 4h6M11 4h3M2 8h2M7 8h7M2 12h8M13 12h1M9.5 2.5v3M5.5 6.5v3M11.5 10.5v3"/></g>
+  <text class="ink sans small" x="64" y="134">Operate</text>
+  <g transform="translate(38 156)"><path class="icon" d="M2 3.5h12M2 8h12M2 12.5h12"/></g>
+  <text class="ink sans small" x="64" y="168">Runs</text>
+  <g transform="translate(38 190)"><path class="icon" d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></g>
+  <text class="ink sans small" x="64" y="202">Matrix</text>
+  <g transform="translate(38 224)"><path class="icon" d="M1.5 12l4-5 3 3 6-7M1.5 13.5h13"/></g>
+  <text class="ink sans small" x="64" y="236">Compare</text>
+  <g transform="translate(38 258)"><path class="icon" d="M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></g>
+  <text class="ink sans small" x="64" y="270">Devices</text>
+  <g transform="translate(38 292)"><path class="icon" d="M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5"/></g>
+  <text class="ink sans small" x="64" y="304">Models</text>
+  <g transform="translate(38 326)"><path class="icon" d="M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12"/></g>
+  <text class="ink sans small" x="64" y="338">Library</text>
+  <g transform="translate(38 360)"><path class="icon" d="M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5"/></g>
+  <text class="ink sans small" x="64" y="372">Store</text>
+  <g transform="translate(38 394)"><path class="icon" d="M13.5 6.5A5.6 5.6 0 0 0 3.2 5M2.5 2v3.2h3.2M2.5 9.5A5.6 5.6 0 0 0 12.8 11M13.5 14v-3.2h-3.2"/></g>
+  <text class="ink sans small" x="64" y="406">Sync</text>
+  <text class="ink sans name" x="176" y="104">Now</text>
+  <rect class="thumb" x="176" y="112" width="224" height="112" rx="8"/>
+  <rect class="row" x="186" y="126" width="204" height="24" rx="4"/>
+  <circle class="eval-fill" cx="198" cy="138" r="4"/>
+  <line class="text-line" x1="210" y1="138" x2="266" y2="138"/>
+  <path class="train-line" d="M286 144 l10 -4 l10 2 l10 -6 l10 1 l10 -5 l10 2 l10 -3 l10 0" stroke-width="1.4"/>
+  <rect class="row" x="186" y="158" width="204" height="24" rx="4"/>
+  <circle class="eval-fill" cx="198" cy="170" r="4"/>
+  <line class="text-line" x1="210" y1="170" x2="266" y2="170"/>
+  <path class="train-line" d="M286 176 l10 -4 l10 2 l10 -6 l10 1 l10 -5 l10 2 l10 -3 l10 0" stroke-width="1.4"/>
+  <rect class="row" x="186" y="190" width="204" height="24" rx="4"/>
+  <circle class="alert-fill" cx="198" cy="202" r="4"/>
+  <line class="text-line" x1="210" y1="202" x2="266" y2="202"/>
+  <path class="train-line" d="M286 208 l10 -4 l10 2 l10 -6 l10 1 l10 -5 l10 2 l10 -3 l10 0" stroke-width="1.4"/>
+  <text class="ink sans name" x="428" y="104">Runs</text>
+  <rect class="thumb" x="428" y="112" width="224" height="112" rx="8"/>
+  <rect class="row" x="438" y="124" width="204" height="16" rx="3"/>
+  <rect class="tick-box" x="444" y="127.5" width="9" height="9" rx="2"/>
+  <line class="text-line" x1="462" y1="132" x2="538" y2="132"/>
+  <line class="text-line" x1="578" y1="132" x2="628" y2="132"/>
+  <rect class="row" x="438" y="144" width="204" height="16" rx="3"/>
+  <rect class="tick-box" x="444" y="147.5" width="9" height="9" rx="2"/>
+  <rect class="ticked anim tick1" x="445.5" y="149" width="6" height="6" rx="1"/>
+  <line class="text-line" x1="462" y1="152" x2="538" y2="152"/>
+  <line class="text-line" x1="578" y1="152" x2="628" y2="152"/>
+  <rect class="row" x="438" y="164" width="204" height="16" rx="3"/>
+  <rect class="tick-box" x="444" y="167.5" width="9" height="9" rx="2"/>
+  <rect class="ticked anim tick2" x="445.5" y="169" width="6" height="6" rx="1"/>
+  <line class="text-line" x1="462" y1="172" x2="538" y2="172"/>
+  <line class="text-line" x1="578" y1="172" x2="628" y2="172"/>
+  <rect class="row" x="438" y="184" width="204" height="16" rx="3"/>
+  <rect class="tick-box" x="444" y="187.5" width="9" height="9" rx="2"/>
+  <line class="text-line" x1="462" y1="192" x2="538" y2="192"/>
+  <line class="text-line" x1="578" y1="192" x2="628" y2="192"/>
+  <rect class="data-tint" x="562" y="204" width="80" height="16" rx="8"/>
+  <text class="ink sans name" x="680" y="104">Matrix</text>
+  <rect class="thumb" x="680" y="112" width="224" height="112" rx="8"/>
+  <rect class="m1" x="694" y="124" width="34" height="18" rx="3"/>
+  <rect class="m2" x="734" y="124" width="34" height="18" rx="3"/>
+  <rect class="m0" x="774" y="124" width="34" height="18" rx="3"/>
+  <rect class="m1" x="814" y="124" width="34" height="18" rx="3"/>
+  <rect class="m2" x="854" y="124" width="34" height="18" rx="3"/>
+  <rect class="m1" x="694" y="148" width="34" height="18" rx="3"/>
+  <rect class="m0" x="734" y="148" width="34" height="18" rx="3"/>
+  <rect class="m1" x="774" y="148" width="34" height="18" rx="3"/>
+  <rect class="m2" x="814" y="148" width="34" height="18" rx="3"/>
+  <rect class="m1" x="854" y="148" width="34" height="18" rx="3"/>
+  <rect class="m1" x="694" y="172" width="34" height="18" rx="3"/>
+  <rect class="m0" x="734" y="172" width="34" height="18" rx="3"/>
+  <rect class="m2" x="774" y="172" width="34" height="18" rx="3"/>
+  <rect class="m1" x="814" y="172" width="34" height="18" rx="3"/>
+  <rect class="m1" x="854" y="172" width="34" height="18" rx="3"/>
+  <rect class="row" x="694" y="198" width="194" height="16" rx="3"/>
+  <text class="ink sans name" x="176" y="282">Run</text>
+  <rect class="thumb" x="176" y="290" width="224" height="112" rx="8"/>
+  <rect class="glow data anim lit1" x="173" y="287" width="230" height="118" rx="10"/>
+  <text class="sub sans small" x="210" y="282">not in the rail</text>
+  <rect class="data-tint" x="184" y="298" width="50" height="15" rx="4"/>
+  <rect class="row" x="238" y="298" width="40" height="15" rx="4"/>
+  <rect class="row" x="282" y="298" width="40" height="15" rx="4"/>
+  <rect class="row" x="326" y="298" width="18" height="15" rx="4"/>
+  <path class="ghost" d="M190 328 l14 9 l14 6 l14 8 l14 5 l14 4"/>
+  <path class="train-line" d="M190 328 l14 8 l14 4 l14 7 l14 3 l14 5 l14 2 l14 4 l14 1 l14 2" stroke-width="1.5"/>
+  <rect class="floor-band" x="190" y="376" width="70" height="10" rx="2"/>
+  <rect class="row" x="260" y="376" width="70" height="10" rx="2"/>
+  <rect class="eval-fill" x="288" y="378" width="24" height="6" rx="3"/>
+  <line class="chance" x1="220" y1="372" x2="220" y2="390"/>
+  <rect class="chip" x="336" y="373" width="56" height="16" rx="4"/>
+  <text class="ink mono tag" x="364" y="384.5" text-anchor="middle">a0c7e1f2</text>
+  <text class="ink sans name" x="428" y="282">Compare</text>
+  <rect class="thumb" x="428" y="290" width="224" height="112" rx="8"/>
+  <rect class="glow data anim lit2" x="425" y="287" width="230" height="118" rx="10"/>
+  <path class="train-line" d="M442 310 l20 14 l20 8 l20 10 l20 4 l20 6 l20 2 l20 3 l20 1" stroke-width="1.5"/>
+  <path class="data-line" d="M442 312 l20 10 l20 12 l20 6 l20 9 l20 3 l20 4 l20 1 l20 2" stroke-width="1.5"/>
+  <rect class="row" x="442" y="366" width="196" height="14" rx="3"/>
+  <rect class="row" x="442" y="384" width="196" height="14" rx="3"/>
+  <text class="ink sans name" x="680" y="282">Store</text>
+  <rect class="thumb" x="680" y="290" width="224" height="112" rx="8"/>
+  <rect class="glow data anim lit3" x="677" y="287" width="230" height="118" rx="10"/>
+  <rect class="drawer" x="694" y="302" width="196" height="26" rx="4"/>
+  <rect class="chip" x="702" y="307" width="58" height="16" rx="4"/>
+  <line class="handle" x1="830" y1="315" x2="852" y2="315"/>
+  <rect class="drawer" x="694" y="334" width="196" height="26" rx="4"/>
+  <rect class="chip" x="702" y="339" width="58" height="16" rx="4"/>
+  <line class="handle" x1="830" y1="347" x2="852" y2="347"/>
+  <rect class="drawer" x="694" y="366" width="196" height="26" rx="4"/>
+  <rect class="chip" x="702" y="371" width="58" height="16" rx="4"/>
+  <line class="handle" x1="830" y1="379" x2="852" y2="379"/>
+  <rect class="glow data anim lit3" x="692" y="300" width="200" height="30" rx="5"/>
+  <text class="ink mono tag" x="731" y="318.5" text-anchor="middle">a0c7e1f2</text>
+
+  <!-- where a click goes -->
+  <g class="anim show1">
+  <path class="link" d="M288 228 V264" marker-end="url(#dashboard-pages-link)"/>
+  <text class="data-tag sans small" x="302" y="252">open a run</text>
+  </g>
+  <g class="anim show2">
+  <path class="link" d="M540 228 V264" marker-end="url(#dashboard-pages-link)"/>
+  <text class="data-tag sans small" x="554" y="252">tick 2 to 8, compare</text>
+  </g>
+  <path class="other" d="M720 228 C710 262 658 248 628 287" marker-end="url(#dashboard-pages-link)"/>
+  <text class="sub sans small" x="730" y="252">or a cell of seeds</text>
+  <g class="anim show3">
+  <path class="link" d="M364 390 C364 430 792 430 792 406" marker-end="url(#dashboard-pages-link)"/>
+  <rect class="label-bg" x="450" y="414" width="180" height="16" rx="4"/>
+  <text class="data-tag sans small" x="540" y="426" text-anchor="middle">click a provenance chip</text>
+  </g>
+  <g class="anim show1">
+  <circle class="num" cx="288" cy="242.0" r="9"/><text class="num-text sans" x="288" y="246.0" text-anchor="middle">1</text>
+  </g>
+  <g class="anim show2">
+  <circle class="num" cx="540" cy="242.0" r="9"/><text class="num-text sans" x="540" y="246.0" text-anchor="middle">2</text>
+  </g>
+  <g class="anim show3">
+  <circle class="num" cx="432" cy="422" r="9"/><text class="num-text sans" x="432" y="426" text-anchor="middle">3</text>
+  </g>
+  <circle class="click clicking anim k1" cx="326" cy="164" r="10"/>
+  <circle class="click clicking anim k2" cx="449" cy="152" r="9"/>
+  <circle class="click clicking anim k3" cx="449" cy="172" r="9"/>
+  <circle class="click clicking anim k4" cx="602" cy="212" r="11"/>
+  <circle class="click clicking anim k5" cx="364" cy="381" r="11"/>
+  <g class="anim pointer"><path class="cursor" d="M326 164 l0 15 l4 -4 l3 7 l3 -1.5 l-3 -7 l5.5 0 Z"/></g>
+  </g>
+</svg>

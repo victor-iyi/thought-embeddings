@@ -46,16 +46,17 @@ fn a_cross_reader_gallery_holds_only_other_subjects_and_drops_unlabelled_queries
 }
 
 #[test]
-fn a_length_band_keeps_candidates_within_the_tolerance() -> Result<(), VerdictError> {
+fn a_length_bin_keeps_the_candidates_of_the_querys_stimulus_bin() -> Result<(), VerdictError> {
   let readings = readings();
   let spec = GallerySpec::CrossReaderLengthBand { tol: 1 };
   let gallery = Gallery::cross_reader(spec, &readings, &readings.rows_of(0), &readings.all_rows())?;
 
-  assert_eq!(candidates_of(&gallery, 0), vec![3], "length 4 against 4 and 9");
+  // Stimulus lengths are medians: text 1 is 4 words (bin 3..=5), text 2 is 7.5 (bin 6..=8).
+  assert_eq!(candidates_of(&gallery, 0), vec![3], "text 1 against texts 1 and 2");
   assert_eq!(
     candidates_of(&gallery, 1),
-    Vec::<u32>::new(),
-    "length 6 against 4 and 9: nothing in the band"
+    vec![4],
+    "B's longer reading of text 2 is still text 2's length"
   );
 
   Ok(())
@@ -130,6 +131,46 @@ fn the_key_covers_the_spec_and_the_rows() -> Result<(), VerdictError> {
   assert_eq!(full.key(), again.key());
   assert_ne!(full.key(), band.key());
   assert_ne!(full.key(), fewer.key());
+
+  Ok(())
+}
+
+#[test]
+fn every_gallery_label_is_its_serde_kind_and_band_and_reads_back() -> Result<(), Box<dyn std::error::Error>> {
+  let labelled = [
+    (GallerySpec::CrossReader, "cross_reader"),
+    (
+      GallerySpec::CrossReaderLengthBand { tol: 1 },
+      "cross_reader_length_band:1",
+    ),
+    (GallerySpec::Text, "text"),
+    (GallerySpec::TextLengthBand { tol: 2 }, "text_length_band:2"),
+  ];
+
+  for (spec, label) in labelled {
+    let kind = serde_json::to_value(spec)?;
+
+    assert_eq!(kind["kind"], spec.kind_name(), "the kind is serde's");
+    assert_eq!(spec.label(), label);
+    assert_eq!(label.parse(), Ok(spec));
+  }
+
+  assert!("text:1".parse::<GallerySpec>().is_err(), "a full gallery takes no band");
+  assert!(
+    "text_length_band".parse::<GallerySpec>().is_err(),
+    "a band needs its tolerance"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn the_names_of_positives_are_their_stored_spellings() -> Result<(), Box<dyn std::error::Error>> {
+  assert_eq!(
+    serde_json::to_string(&Positives::ALL)?,
+    r#"["one_text","other_readers"]"#
+  );
+  assert_eq!(Positives::NAMES, ["one_text", "other_readers"]);
 
   Ok(())
 }

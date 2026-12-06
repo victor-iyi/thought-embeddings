@@ -5,8 +5,9 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetBuilder, DatasetCard, FeatureSpec, IrError, Modality, Montage,
-  Paradigm, Provenance, Recording, RecordingId, RecordingWriter, SignalForm, Unit, dataset_pin,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetBuilder, DatasetCard, DatasetId, FeatureSpec, Frame, IrError,
+  Modality, Montage, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId, RecordingWriter, SignalForm,
+  SubjectId, TaskId, Unit, dataset_pin,
 };
 use the_store::{BoxError, Determinism, Key, Producer, Recipe, Store};
 
@@ -33,6 +34,52 @@ pub(super) fn montage(prefix: &str, count: usize, kind: ChannelKind, unit: Unit)
   }
 }
 
+/// The radius of the sphere [`montage_at`] places channels on, in metres: about a head's.
+const SPHERE_METRES: f64 = 0.09;
+
+/// [`montage`] with every channel placed on a golden-angle spiral over the upper half of a 9 cm sphere.
+///
+/// Channel `i` of `count` sits at height `0.09 * (1 - (i + 0.5) / count)` metres, turned `i` golden angles about the
+/// vertical, in [`Frame::HeadMetres`] with [`PositionsProvenance::Template`]. No two channels share a point, so a
+/// basis built from the positions has a different row per channel.
+pub(super) fn montage_at(prefix: &str, count: usize, kind: ChannelKind, unit: Unit) -> Montage {
+  let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+  let mut placed = montage(prefix, count, kind, unit);
+
+  // Channel counts are small (64 at most here), so they are exact in f64.
+  #[expect(clippy::cast_precision_loss, reason = "a channel index or count is far below 2^52")]
+  for (i, channel) in placed.channels.iter_mut().enumerate() {
+    let z = SPHERE_METRES * (1.0 - (i as f64 + 0.5) / count as f64);
+    let radius = (SPHERE_METRES * SPHERE_METRES - z * z).sqrt();
+    let angle = i as f64 * golden;
+
+    channel.position = Some([radius * angle.cos(), radius * angle.sin(), z]);
+  }
+
+  placed.positioned(Frame::HeadMetres, PositionsProvenance::Template, "test spiral")
+}
+
+/// Whether a fixture's neural channels have positions: the plain fixtures have none, their `cap_*` twins sit on
+/// [`montage_at`]'s spiral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Cap {
+  /// No positions, as every plain fixture.
+  #[default]
+  Bare,
+  /// On the spiral.
+  Spiral,
+}
+
+impl Cap {
+  /// [`montage`] or [`montage_at`], as this says.
+  pub(super) fn montage(self, prefix: &str, count: usize, kind: ChannelKind, unit: Unit) -> Montage {
+    match self {
+      Self::Bare => montage(prefix, count, kind, unit),
+      Self::Spiral => montage_at(prefix, count, kind, unit),
+    }
+  }
+}
+
 /// `rows x channels` samples of the recording with ordinal `ordinal`, starting at row `first` of its stream.
 pub(super) fn samples(ordinal: usize, first: usize, rows: usize, channels: usize) -> Vec<f32> {
   (first..first + rows)
@@ -41,9 +88,9 @@ pub(super) fn samples(ordinal: usize, first: usize, rows: usize, channels: usize
 }
 
 /// A dataset card for fixture `id`.
-pub(super) fn card(id: &str, paradigm: Paradigm) -> DatasetCard {
+pub(super) fn card(id: &DatasetId, paradigm: Paradigm) -> DatasetCard {
   DatasetCard {
-    id: id.into(),
+    id: id.clone(),
     name: format!("synthetic {id}"),
     version: "1".into(),
     modality: Modality::Eeg,
@@ -72,12 +119,12 @@ fn provenance() -> Provenance {
 }
 
 /// The identity of `subject`'s recording of `task` in dataset `dataset`: no session, no run, not an aggregate.
-pub(super) fn id(dataset: &str, subject: &str, task: &str) -> RecordingId {
+pub(super) fn id(dataset: &DatasetId, subject: &str, task: &str) -> RecordingId {
   RecordingId {
-    dataset: dataset.into(),
-    subject: subject.into(),
+    dataset: dataset.clone(),
+    subject: SubjectId::new(subject),
     session: None,
-    task: task.into(),
+    task: TaskId::new(task),
     run: None,
     aggregate: false,
   }

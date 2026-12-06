@@ -29,7 +29,7 @@ the-store.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 # Doctests, examples and tests build MAT values and files with the readers' test writers.
-the-adapter = { workspace = true, features = ["testing"] }
+the-adapter = { workspace = true, features = ["testing", "strategies"] }
 # The crate's own doctests, examples and tests use the fixtures behind its `testing` feature.
 the-data = { workspace = true, features = ["testing"] }
 proptest.workspace = true

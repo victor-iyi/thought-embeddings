@@ -89,8 +89,7 @@ pub(super) fn print_source(key: Key, source: &SourceIndex) {
     source
       .native
       .as_ref()
-      .map(|kind| format!(" parsed as {kind}"))
-      .unwrap_or_default(),
+      .map_or_default(|kind| format!(" parsed as {kind}")),
     if source.verified {
       "verified"
     } else {
@@ -101,17 +100,12 @@ pub(super) fn print_source(key: Key, source: &SourceIndex) {
   let columns: Vec<String> = source
     .units
     .first()
-    .map(counts)
-    .unwrap_or_default()
+    .map_or_default(counts)
     .into_iter()
     .map(|(n, _)| n)
     .collect();
 
-  let groups: Vec<&String> = source
-    .units
-    .first()
-    .map(|u| u.bytes.keys().collect())
-    .unwrap_or_default();
+  let groups: Vec<&String> = source.units.first().map_or_default(|u| u.bytes.keys().collect());
 
   let mut header = format!("{:<24} {:>9}", "unit", "source");
 

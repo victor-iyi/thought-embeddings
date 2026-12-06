@@ -96,6 +96,16 @@ fn an_expected_name_that_is_no_capability_is_always_unmet_and_order_is_kept() {
 }
 
 #[test]
+fn the_status_names_are_unchanged() -> TestResult {
+  assert_eq!(
+    serde_json::to_string(&Status::ALL)?,
+    r#"["implemented","planned","candidate"]"#
+  );
+
+  Ok(())
+}
+
+#[test]
 fn a_status_name_is_the_name_the_registry_file_uses() -> TestResult {
   for status in Status::ALL {
     let parsed: Status = toml::Value::String(status.name().to_owned()).try_into()?;

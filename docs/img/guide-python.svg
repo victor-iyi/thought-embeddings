@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 352" width="960" height="352" role="img" aria-labelledby="guide-python-title guide-python-desc">
+  <title id="guide-python-title">One package, two names: import the and import thought_embeddings reach the same module object</title>
+  <desc id="guide-python-desc">A still diagram in three parts. On the left a Python prompt runs import the and import thought_embeddings, then the is thought_embeddings, which prints True; a note says the second import finds its name already loaded, so nothing runs twice. In the middle the table sys.modules maps each loaded name to its module object: thought_embeddings and thought_embeddings.ingest in blue, then the.ingest and the in purple, the last two added by the alias shim. Arrows from the rows reach one module object on the right, thought_embeddings, which holds its submodules (ingest, store, view, train and more): both package names point at the object and both ingest names point at its ingest submodule. Below, the object calls its Rust crates, _native, which use res/store, the same store with the same keys as the binary the, whose arrow reaches the same store.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .line { font-size: 12px; }
+    .crate { font-size: 10.5px; }
+    .small { font-size: 10.5px; }
+    .bold { font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .obj { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1.5; }
+    .term { fill: #f6f8fa; stroke: #d1d9e0; }
+    .row-bg { fill: #f6f8fa; }
+    .chip { fill: #ffffff; stroke: #d1d9e0; }
+    .target { fill: #ffffff; stroke: #1f2328; stroke-width: 1.5; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .key { fill: #eff2f5; stroke: #8c959f; stroke-width: 1.5; }
+    .key-line { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .data-wire { fill: none; stroke: #0969da; stroke-width: 1.5; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .arch-wire { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .eval-tag { fill: #1a7f37; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .obj { fill: #151b23; stroke: #656c76; }
+      .term { fill: #151b23; stroke: #3d444d; }
+      .row-bg { fill: #151b23; }
+      .chip { fill: #0d1117; stroke: #3d444d; }
+      .target { fill: #0d1117; stroke: #f0f6fc; }
+      .faint-line { stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .key { fill: #212830; stroke: #656c76; }
+      .key-line { stroke: #656c76; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .data-wire { stroke: #4493f8; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .arch-wire { stroke: #ab7df8; }
+      .eval-tag { fill: #3fb950; }
+    }
+
+  </style>
+
+  <defs>
+    <marker id="guide-python-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="guide-python-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="351" rx="14"/>
+  <g transform="translate(0 -28)">
+  <rect class="card" x="24" y="52" width="250" height="196" rx="12"/>
+  <text class="ink mono line bold" x="40" y="103"><tspan class="sub">&gt;&gt;&gt;</tspan> import the</text>
+  <text class="ink mono line bold" x="40" y="131"><tspan class="sub">&gt;&gt;&gt;</tspan> import thought_embeddings</text>
+  <text class="ink mono line" x="40" y="159"><tspan class="sub">&gt;&gt;&gt;</tspan> the is thought_embeddings</text>
+  <text class="eval-tag mono line bold" x="40" y="181">True</text>
+  <rect class="sheet" x="306" y="52" width="236" height="196" rx="10"/>
+  <text class="ink mono crate bold" x="320" y="74">sys.modules</text>
+  <line class="faint-line" x1="306" y1="84" x2="542" y2="84"/>
+  <g><rect class="row-bg" x="314" y="93" width="220" height="26" rx="5"/><text class="data-tag mono crate bold" x="322" y="110">'thought_embeddings'</text><circle class="ink" cx="524" cy="106" r="3"/></g>
+  <g><rect class="row-bg" x="314" y="127" width="220" height="26" rx="5"/><text class="data-tag mono crate bold" x="322" y="144">'thought_embeddings.ingest'</text><circle class="ink" cx="524" cy="140" r="3"/></g>
+  <g><rect class="row-bg" x="314" y="161" width="220" height="26" rx="5"/><text class="arch-tag mono crate bold" x="322" y="178">'the.ingest'</text><circle class="ink" cx="524" cy="174" r="3"/></g>
+  <g><rect class="row-bg" x="314" y="195" width="220" height="26" rx="5"/><text class="arch-tag mono crate bold" x="322" y="212">'the'</text><circle class="ink" cx="524" cy="208" r="3"/></g>
+  <text class="arch-tag sans small" x="320" y="240">the last two: added by the shim</text>
+  <rect class="obj" x="610" y="60" width="326" height="180" rx="12"/>
+  <path class="data-tint" d="M624 80 h8 l3 3 h11 v12 h-22 Z"/>
+  <text class="ink mono name" x="656" y="92">module thought_embeddings</text>
+  <rect class="target" x="624" y="136" width="88" height="28" rx="6"/>
+  <text class="ink mono crate bold" x="668" y="155" text-anchor="middle">ingest</text>
+  <rect class="chip" x="718" y="136" width="64" height="26" rx="6"/>
+  <text class="sub mono crate" x="750" y="153" text-anchor="middle">store</text>
+  <rect class="chip" x="788" y="136" width="64" height="26" rx="6"/>
+  <text class="sub mono crate" x="820" y="153" text-anchor="middle">view</text>
+  <rect class="chip" x="858" y="136" width="64" height="26" rx="6"/>
+  <text class="sub mono crate" x="890" y="153" text-anchor="middle">train</text>
+  <rect class="chip" x="624" y="172" width="64" height="26" rx="6"/>
+  <text class="sub mono crate" x="656" y="189" text-anchor="middle">…</text>
+  <path class="data-wire" d="M524 106 C572 106 574 96 606 96" marker-end="url(#guide-python-arrow)"/>
+  <path class="data-wire" d="M524 140 C572 140 588 150 620 150" marker-end="url(#guide-python-arrow)"/>
+  <path class="arch-wire" d="M524 174 C572 174 588 150 620 150" marker-end="url(#guide-python-arrow)"/>
+  <path class="arch-wire" d="M524 208 C572 208 574 214 606 214" marker-end="url(#guide-python-arrow)"/>
+  <line class="wire" x1="830" y1="240" x2="830" y2="286" marker-end="url(#guide-python-head)"/>
+  <rect class="arch-tint" x="770" y="290" width="166" height="44" rx="10"/>
+  <text class="arch-tag mono crate bold" x="853" y="317" text-anchor="middle">_native: Rust</text>
+  <rect class="cabinet" x="470" y="284" width="236" height="56" rx="10"/>
+  <text class="ink mono crate bold" x="484" y="302">res/store</text>
+  <text class="sub sans small" x="692" y="302" text-anchor="end">same store, same keys</text>
+  <rect class="drawer" x="484" y="310" width="64" height="22" rx="4"/>
+  <circle class="key" cx="500" cy="321" r="4.5"/><path class="key-line" d="M504.5 321 H530 M524 321 v4 M528 321 v4"/>
+  <rect class="drawer" x="556" y="310" width="64" height="22" rx="4"/>
+  <circle class="key" cx="572" cy="321" r="4.5"/><path class="key-line" d="M576.5 321 H602 M596 321 v4 M600 321 v4"/>
+  <rect class="drawer" x="628" y="310" width="64" height="22" rx="4"/>
+  <circle class="key" cx="644" cy="321" r="4.5"/><path class="key-line" d="M648.5 321 H674 M668 321 v4 M672 321 v4"/>
+  <rect class="term" x="306" y="290" width="128" height="44" rx="8"/>
+  <text class="ink mono crate bold" x="320" y="317"><tspan class="eval-tag">$</tspan> the …</text>
+  <line class="wire" x1="434" y1="312" x2="466" y2="312" marker-end="url(#guide-python-head)"/>
+  <line class="wire" x1="770" y1="312" x2="710" y2="312" marker-end="url(#guide-python-head)"/>
+  <text class="sub sans small" x="40" y="220">the second import finds it: nothing runs twice</text>
+
+  </g>
+  <text class="ink sans small" x="24" y="338">A small shim gives every loaded module a second name, so both names reach one object and nothing is copied.</text>
+</svg>

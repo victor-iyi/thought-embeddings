@@ -22,7 +22,7 @@ pub(super) fn omissions(
   unmeasured_gaze: bool,
   precision: Precision,
 ) -> Vec<Omission> {
-  let class = precision.class_name();
+  let class = precision.name();
   let kept = "kept in L2";
   let mut out = Vec::new();
 
@@ -74,6 +74,10 @@ pub(super) fn omissions(
       no_words,
       "sentences whose word field is not a struct array: they have no word or fixation events; the value is kept \
        in L2",
+    ),
+    (
+      usize::try_from(fields.fieldless_words).unwrap_or(usize::MAX),
+      "word structs without fields: no word events",
     ),
     (
       empty_words,

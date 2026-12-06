@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let opened = args.common.open("reading", testing::reading)?;
   let store = &opened.store;
 
-  let (_, dataset) = Dataset::pinned(store, &opened.dataset)?.ok_or_else(|| {
+  let (_, dataset) = Dataset::pinned(store, &opened.dataset.parse()?)?.ok_or_else(|| {
     format!(
       "no pinned {0} in this store: run `the ingest build --dataset {0}`",
       opened.dataset

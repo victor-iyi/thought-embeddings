@@ -1,48 +1,10 @@
 //! A counter-based RNG: every draw is a pure function of (seed, stream, index), so work split over any number of
-//! threads draws the same numbers.
+//! threads draws the same numbers. The draw itself is the store's; [`Stream`] reads it in order.
 
-/// `SplitMix64`'s increment, the odd constant nearest 2^64 over the golden ratio.
-const GOLDEN_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
-
-/// A second odd constant, so a stream number and an index never cancel each other.
-const STREAM_GAMMA: u64 = 0xd1b5_4a32_d192_ed03;
-
-/// `SplitMix64`'s finaliser: a bijection on u64 whose output bits each depend on every input bit.
-const fn mix(mut z: u64) -> u64 {
-  z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-  z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-
-  z ^ (z >> 31)
-}
-
-/// Draw number `index` of stream `stream` under `seed`.
-///
-/// Resample `b` of a bootstrap or permutation `b` of a test reads stream `b`, so its draws do not depend on which
-/// thread computes it or in what order.
-///
-/// # Examples
-///
-/// ```
-/// use the_verdict::draw;
-///
-/// assert_eq!(draw(0, 3, 7), draw(0, 3, 7));
-/// assert_ne!(draw(0, 3, 7), draw(0, 4, 7));
-/// assert_ne!(draw(1, 3, 7), draw(0, 3, 7));
-/// ```
-#[must_use]
-pub const fn draw(seed: u64, stream: u64, index: u64) -> u64 {
-  draw_keyed(stream_key(seed, stream), index)
-}
-
-/// The part of [`draw`] that depends only on the seed and the stream, so a stream computes it once.
-const fn stream_key(seed: u64, stream: u64) -> u64 {
-  mix(mix(seed.wrapping_add(GOLDEN_GAMMA)) ^ stream.wrapping_mul(STREAM_GAMMA))
-}
-
-/// Draw number `index` of the stream whose [`stream_key`] is `key`.
-const fn draw_keyed(key: u64, index: u64) -> u64 {
-  mix(key.wrapping_add(index.wrapping_mul(GOLDEN_GAMMA)))
-}
+// The draw lives in the store so every crate that resamples, shuffles or samples draws the same numbers from the same
+// (seed, stream, index); this crate's bootstraps and permutation tests read it from there.
+pub use the_store::counter::draw;
+use the_store::counter::{draw_keyed, stream_key};
 
 /// A non-zero bound with its rejection threshold computed once, for loops that draw many values below it.
 #[derive(Clone, Copy, Debug)]
@@ -167,4 +129,39 @@ impl Stream {
   pub fn coin(&mut self) -> bool {
     self.next_u64() >> 63 == 1
   }
+}
+
+/// At most `keep` of `items`, drawn without replacement from stream 0 of `seed` by a partial Fisher-Yates and sorted;
+/// `items` sorted whole when there are no more than `keep`.
+///
+/// The same `items`, `keep` and `seed` give the same draw on every machine, so a bounded sample is reproducible.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::draw_sorted;
+///
+/// let kept = draw_sorted((0..100).collect(), 10, 7);
+///
+/// assert_eq!(kept.len(), 10);
+/// assert!(kept.is_sorted(), "{kept:?}");
+/// assert_eq!(kept, draw_sorted((0..100).collect(), 10, 7), "the same seed draws the same rows");
+/// assert_eq!(draw_sorted(vec![3, 1, 2], 10, 7), [1, 2, 3], "too few to draw: all of them, sorted");
+/// ```
+#[must_use]
+pub fn draw_sorted<T: Ord>(mut items: Vec<T>, keep: usize, seed: u64) -> Vec<T> {
+  if items.len() > keep {
+    let mut stream = Stream::new(seed, 0);
+
+    for at in 0..keep {
+      let pick = at + stream.index(items.len() - at);
+      items.swap(at, pick);
+    }
+
+    items.truncate(keep);
+  }
+
+  items.sort_unstable();
+
+  items
 }

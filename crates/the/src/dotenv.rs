@@ -45,13 +45,23 @@ pub const NO_DOTENV_ENV: &str = "THE_NO_DOTENV";
 const PREFIX: &str = "THE_";
 
 /// Why the `.env` file could not be found or read.
+///
+/// # Examples
+///
+/// ```
+/// use the::dotenv::DotenvError;
+/// use the::store::StoreError;
+///
+/// let error = DotenvError::Locate(StoreError::NoWorkspace);
+/// assert_eq!(error.to_string(), "cannot find the workspace's .env");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum DotenvError {
   /// The workspace could not be located (the current directory is unreadable).
-  #[error("cannot locate the workspace's {DOTENV_FILE}: {0}")]
+  #[error("cannot find the workspace's {DOTENV_FILE}")]
   Locate(#[from] StoreError),
   /// The file exists but cannot be read or holds a line that is not `NAME=value`.
-  #[error("cannot read {path}: {source}")]
+  #[error("cannot read {path}; each line must be `NAME=value`")]
   Read {
     /// The file.
     path: PathBuf,

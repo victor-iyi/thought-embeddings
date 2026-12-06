@@ -37,7 +37,8 @@ impl From<Bool> for bool {
 
 /// The element types an NPY file here may hold: little-endian numbers and one-byte booleans.
 ///
-/// Each variant's documentation is the numpy type string it is written as.
+/// Each variant's documentation is the numpy type string it is written as; its [`name`](Self::name) is the
+/// variant in lowercase (`f32`, `bool`).
 ///
 /// # Examples
 ///
@@ -48,7 +49,8 @@ impl From<Bool> for bool {
 /// assert_eq!((Dtype::F32.descr(), Dtype::F32.size()), ("<f4", 4));
 /// assert_eq!(Dtype::from_descr("<f4"), Some(Dtype::F32));
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, crate::Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum Dtype {
   /// `<f4`.
   F32,
@@ -75,21 +77,6 @@ pub enum Dtype {
 }
 
 impl Dtype {
-  /// Every dtype, for lookups by type string.
-  const ALL: [Self; 11] = [
-    Self::F32,
-    Self::F64,
-    Self::U8,
-    Self::U16,
-    Self::U32,
-    Self::U64,
-    Self::I8,
-    Self::I16,
-    Self::I32,
-    Self::I64,
-    Self::Bool,
-  ];
-
   /// The numpy type string this crate writes, for example `<f4`.
   ///
   /// # Examples
@@ -221,6 +208,17 @@ mod tests {
       let code: usize = dtype.descr()[2..].parse().unwrap_or_default();
       assert_eq!(dtype.size(), code, "{dtype:?}: size matches the type string");
     }
+  }
+
+  #[test]
+  fn names_are_the_lowercase_variants() {
+    assert_eq!(
+      Dtype::NAMES,
+      [
+        "f32", "f64", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "bool"
+      ]
+    );
+    assert_eq!(Dtype::from_name("u16"), Some(Dtype::U16));
   }
 
   #[test]

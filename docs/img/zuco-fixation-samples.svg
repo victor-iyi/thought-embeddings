@@ -1,247 +1,238 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 506" width="960" height="506" role="img" aria-labelledby="fix-title fix-desc">
-  <title id="fix-title">Where a fixation's EEG lives in ZuCo L2</title>
-  <desc id="fix-desc">Three lanes, one per kind of fixation slot, drawn on a small example file. A dashed line splits every lane: left of it are rows found in a sentence buffer, right of it rows found in no buffer. The first lane holds the whole of eeg.npy, eleven rows: the buffer of sentence 0 is rows 0 to 5 and the buffer of sentence 1 is rows 6 to 10. A slice reads rows 1, 2 and 3 of eeg.npy, inside the first buffer; nothing new is stored for it. A prefix slice reads four rows of eeg_prefix.npy: a head of two rows that repeats rows 9 and 10 of eeg.npy, the end of the second buffer, bit for bit, and a tail of two rows found in no buffer. An own segment is found in no buffer; it reads its three rows from eeg_own.npy. Below, two bars drawn to scale count the fixation slots of two real files by kind. ZAB_NR, ZuCo 1.0: 5,802 slices (94.3%), 237 prefix slices, 108 own, 4 other. YAC_NR, ZuCo 2.0: 4,108 slices (93.8%), 221 prefix slices, 46 own, 5 other. The other slots are too few to draw.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 470" width="960" height="470" role="img" aria-labelledby="zuco-fixation-samples-title zuco-fixation-samples-desc">
+  <title id="zuco-fixation-samples-title">Where a fixation's EEG lives in ZuCo L2: mostly a pointer into its sentence's EEG</title>
+  <desc id="zuco-fixation-samples-desc">An animated loop of twelve seconds. At the top, three fixation slots from the file, each a short EEG segment of three channel traces. In the middle, eeg.npy: the sentence buffers of sentence 0 and sentence 1 side by side, one strip of traces. The blue slot, a slice, drops onto the strip and slides until its traces match a run of rows of sentence 0 bit for bit; it stays there, and a bracket says L2 stores only a pointer, no new rows. The amber slot, a prefix slice, slides until its head matches the last rows of sentence 1; its tail runs past the end of the buffer, so a whole copy flies into eeg_prefix.npy. The purple slot, own, slides along the whole strip and matches nowhere, so it flies into eeg_own.npy. Below, two bars drawn to scale count the fixation slots of two real files by kind: resultsZAB_NR.mat of ZuCo 1.0 has 6,151 slots, 94.3% slices, 237 prefix slices, 108 own and 4 other; resultsYAC_NR.mat of ZuCo 2.0 has 4,380 slots, 93.8% slices, 221 prefix slices, 46 own and 5 other. In a still frame every slot sits where L2 keeps it.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .head { fill: #8c959f; }
-    .edge { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 3 4; fill: none; }
-    .prefixbox { fill: #fff8c5; stroke: #9a6700; stroke-opacity: 0.6; }
-    .ownbox { fill: #dafbe1; stroke: #1a7f37; stroke-opacity: 0.6; }
-    .tieedge { stroke: #9a6700; stroke-opacity: 0.6; stroke-width: 1; stroke-dasharray: 2 3; fill: none; }
-    .amber { fill: #9a6700; }
-    .green { fill: #1a7f37; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 12.5px; font-weight: 600; }
+    .small { font-size: 11px; }
+    .num { font-size: 11px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .ghost { fill: none; stroke: #afb8c1; stroke-dasharray: 3 3; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.25; }
+    .divider { stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 3 3; }
+    .tr { fill: none; stroke-width: 1.3; stroke-linejoin: round; }
+    .tr-ink { stroke: #8c959f; }
+
+    .k-slice { fill: #0969da; }
+    .k-prefix { fill: #bf8700; }
+    .k-own { fill: #8250df; }
+    .t-slice { fill: #ddf4ff; stroke: #0969da; }
+    .t-prefix { fill: #fff8c5; stroke: #bf8700; }
+    .t-own { fill: #fbefff; stroke: #8250df; }
+    .l-slice { stroke: #0969da; }
+    .l-prefix { stroke: #9a6700; }
+    .l-own { stroke: #8250df; }
+    .w-slice { fill: #0969da; }
+    .w-prefix { fill: #9a6700; }
+    .w-own { fill: #8250df; }
+    .b-slice { fill: none; stroke: #0969da; stroke-width: 1.5; }
+    .b-prefix { fill: none; stroke: #9a6700; stroke-width: 1.5; }
+    .on-accent { fill: #ffffff; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .ghost { stroke: #3d444d; }
       .wire { stroke: #656c76; }
-      .head { fill: #656c76; }
-      .edge { stroke: #656c76; }
-      .prefixbox { fill: #272115; stroke: #d29922; stroke-opacity: 0.8; }
-      .ownbox { fill: #12261e; stroke: #3fb950; stroke-opacity: 0.8; }
-      .tieedge { stroke: #d29922; stroke-opacity: 0.8; }
-      .amber { fill: #d29922; }
-      .green { fill: #3fb950; }
+      .divider { stroke: #656c76; }
+      .tr-ink { stroke: #656c76; }
+      .k-slice { fill: #4493f8; }
+      .k-prefix { fill: #d29922; }
+      .k-own { fill: #ab7df8; }
+      .t-slice { fill: #121d2f; stroke: #4493f8; }
+      .t-prefix { fill: #272115; stroke: #d29922; }
+      .t-own { fill: #231a33; stroke: #ab7df8; }
+      .l-slice { stroke: #4493f8; }
+      .l-prefix { stroke: #d29922; }
+      .l-own { stroke: #ab7df8; }
+      .w-slice { fill: #4493f8; }
+      .w-prefix { fill: #d29922; }
+      .w-own { fill: #ab7df8; }
+      .b-slice { stroke: #4493f8; }
+      .b-prefix { stroke: #d29922; }
+      .on-accent { fill: #0d1117; }
+    }
+
+    /* One loop of 12 s. The slice searches 0.3-2.2 s, the prefix slice 3.6-5.4 s (its copy flies 5.8-6.6 s), the
+       own segment 7-9.6 s; 80% to 93% holds the still frame's state; then every slot goes back to the top. */
+    .seg { animation: 12s ease-in-out infinite; }
+    .seg-a { animation-name: seg-a; }
+    .seg-b { animation-name: seg-b; }
+    .seg-c { animation-name: seg-c; }
+    .copy-b { animation-name: copy-b; }
+    @keyframes seg-a {
+      0%, 2.5% { transform: translate(10px, -116px); opacity: 1; }
+      8% { transform: translate(-70px, 0); opacity: 1; }
+      18%, 93% { transform: translate(0, 0); opacity: 1; }
+      95% { transform: translate(0, 0); opacity: 0; }
+      96% { transform: translate(10px, -116px); opacity: 0; }
+      100% { transform: translate(10px, -116px); opacity: 1; }
+    }
+    @keyframes seg-b {
+      0%, 30% { transform: translate(-210px, -116px); opacity: 1; }
+      36% { transform: translate(-200px, 0); opacity: 1; }
+      45%, 93% { transform: translate(0, 0); opacity: 1; }
+      95% { transform: translate(0, 0); opacity: 0; }
+      96% { transform: translate(-210px, -116px); opacity: 0; }
+      100% { transform: translate(-210px, -116px); opacity: 1; }
+    }
+    @keyframes copy-b {
+      0%, 48% { transform: translate(-155px, 32px); opacity: 0; }
+      49% { transform: translate(-155px, 32px); opacity: 1; }
+      55%, 93% { transform: translate(0, 0); opacity: 1; }
+      95% { transform: translate(0, 0); opacity: 0; }
+      96%, 100% { transform: translate(-155px, 32px); opacity: 0; }
+    }
+    @keyframes seg-c {
+      0%, 58% { transform: translate(-195px, -186px); opacity: 1; }
+      63% { transform: translate(-665px, -70px); opacity: 1; }
+      74% { transform: translate(-185px, -70px); opacity: 1; }
+      80%, 93% { transform: translate(0, 0); opacity: 1; }
+      95% { transform: translate(0, 0); opacity: 0; }
+      96% { transform: translate(-195px, -186px); opacity: 0; }
+      100% { transform: translate(-195px, -186px); opacity: 1; }
+    }
+
+    /* A match lights the found rows; each label shows from its match to the reset. */
+    .hit { opacity: 0; animation: 12s ease-out infinite; }
+    .hit-a { animation-name: hit-a; }
+    .hit-b { animation-name: hit-b; }
+    @keyframes hit-a { 0%, 18% { opacity: 0; } 19% { opacity: 1; } 24%, 100% { opacity: 0; } }
+    @keyframes hit-b { 0%, 45% { opacity: 0; } 46% { opacity: 1; } 51%, 100% { opacity: 0; } }
+    .says { animation: 12s ease-out infinite; }
+    .says-a { animation-name: says-a; }
+    .says-b { animation-name: says-b; }
+    .says-c { animation-name: says-c; }
+    @keyframes says-a { 0%, 19% { opacity: 0; } 21%, 93% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes says-b { 0%, 46% { opacity: 0; } 48%, 93% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes says-c { 0%, 80% { opacity: 0; } 82%, 93% { opacity: 1; } 95%, 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
+
   <defs>
-    <marker id="fix-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
-    </marker>
+    <g id="zuco-fixation-samples-traces" class="tr">
+      <path d="M150.0 182.3 L153.0 185.7 L156.0 186.4 L159.0 184.1 L162.0 182.0 L165.0 182.9 L168.0 185.6 L171.0 187.3 L174.0 187.3 L177.0 187.6 L180.0 188.7 L183.0 188.4 L186.0 185.1 L189.0 180.5 L192.0 178.4 L195.0 180.0 L198.0 182.5 L201.0 183.1 L204.0 182.3 L207.0 182.4 L210.0 183.5 L213.0 183.6 L216.0 182.0 L219.0 181.2 L222.0 183.7 L225.0 188.2 L228.0 190.7 L231.0 189.5 L234.0 186.9 L237.0 185.5 L240.0 184.8 L243.0 183.1 L246.0 180.7 L249.0 180.2 L252.0 182.5 L255.0 185.0 L258.0 184.3 L261.0 181.3 L264.0 179.2 L267.0 180.1 L270.0 182.2 L273.0 183.5 L276.0 184.4 L279.0 186.7 L282.0 189.8 L285.0 190.6 L288.0 187.8 L291.0 183.8 L294.0 182.4 L297.0 183.7 L300.0 184.9 L303.0 184.2 L306.0 183.0 L309.0 183.1 L312.0 183.5 L315.0 181.8 L318.0 178.7 L321.0 177.4 L324.0 180.1 L327.0 184.6 L330.0 187.3 L333.0 187.3 L336.0 186.8 L339.0 187.4 L342.0 187.4 L345.0 185.5 L348.0 183.2 L351.0 183.3 L354.0 186.0 L357.0 187.8 L360.0 186.1 L363.0 182.4 L366.0 180.0 L369.0 179.8 L372.0 179.9 L375.0 179.3 L378.0 179.8 L381.0 183.0 L384.0 187.0 L387.0 188.4 L390.0 186.3 L393.0 183.9 L396.0 183.9 L399.0 185.8 L402.0 186.9 L405.0 186.4 L408.0 186.2 L411.0 187.2 L414.0 187.2 L417.0 184.1 L420.0 179.5 L423.0 177.2 L426.0 178.8 L429.0 181.7 L432.0 183.1 L435.0 183.1 L438.0 183.8 L441.0 185.4 L444.0 185.7 L447.0 183.9 L450.0 182.5 L453.0 184.1 L456.0 188.0 L459.0 190.3 L462.0 189.0 L465.0 186.2 L468.0 184.4 L471.0 183.5 L474.0 181.6 L477.0 179.1 L480.0 178.6 L483.0 181.2 L486.0 184.5 L489.0 185.0 L492.0 182.8 L495.0 181.0 L498.0 181.8 L501.0 183.8 L504.0 184.8 L507.0 185.2 L510.0 187.1 L513.0 189.9 L516.0 190.8 L519.0 187.7 L522.0 183.2 L525.0 181.0 L528.0 181.7 L531.0 182.8 L534.0 182.4 L537.0 181.7 L540.0 182.5 L543.0 183.7 L546.0 182.9 L549.0 180.2 L552.0 178.8 L555.0 181.2 L558.0 185.7 L561.0 188.5 L564.0 188.5 L567.0 187.9 L570.0 188.0 L573.0 187.6 L576.0 185.1 L579.0 181.9 L582.0 181.3 L585.0 183.7 L588.0 185.8 L591.0 184.9 L594.0 181.9 L597.0 179.9 L600.0 180.1 L603.0 180.6 L606.0 180.2 L609.0 180.8 L612.0 184.0 L615.0 188.3 L618.0 190.1 L621.0 188.1 L624.0 185.1 L627.0 184.3 L630.0 185.3 L633.0 185.7 L636.0 184.7 L639.0 184.3 L642.0 185.4 L645.0 185.9 L648.0 183.4 L651.0 179.2 L654.0 176.9 L657.0 178.5 L660.0 181.8 L663.0 183.8 L666.0 184.4 L669.0 185.5 L672.0 187.3 L675.0 187.7 L678.0 185.5 L681.0 183.2 L684.0 183.8 L687.0 186.9 L690.0 188.9 L693.0 187.8 L696.0 185.0 L699.0 183.2 L702.0 182.3 L705.0 180.6 L708.0 178.2 L711.0 177.8 L714.0 180.8 L717.0 184.9 L720.0 186.4"/>
+      <path d="M150.0 200.2 L153.0 200.7 L156.0 198.3 L159.0 196.3 L162.0 197.3 L165.0 199.9 L168.0 201.4 L171.0 201.3 L174.0 201.4 L177.0 202.4 L180.0 201.9 L183.0 198.4 L186.0 193.9 L189.0 192.1 L192.0 193.9 L195.0 196.5 L198.0 197.1 L201.0 196.4 L204.0 196.7 L207.0 197.9 L210.0 197.9 L213.0 196.3 L216.0 195.6 L219.0 198.3 L222.0 202.6 L225.0 204.8 L228.0 203.3 L231.0 200.6 L234.0 199.1 L237.0 198.3 L240.0 196.5 L243.0 194.2 L246.0 194.0 L249.0 196.5 L252.0 198.9 L255.0 198.2 L258.0 195.2 L261.0 193.4 L264.0 194.6 L267.0 196.7 L270.0 197.9 L273.0 198.8 L276.0 201.1 L279.0 204.1 L282.0 204.6 L285.0 201.5 L288.0 197.4 L291.0 196.1 L294.0 197.4 L297.0 198.5 L300.0 197.7 L303.0 196.7 L306.0 196.9 L309.0 197.3 L312.0 195.7 L315.0 192.7 L318.0 191.8 L321.0 194.7 L324.0 199.3 L327.0 201.8 L330.0 201.6 L333.0 201.1 L336.0 201.5 L339.0 201.3 L342.0 199.2 L345.0 196.9 L348.0 197.1 L351.0 199.7 L354.0 201.4 L357.0 199.6 L360.0 195.9 L363.0 193.7 L366.0 193.7 L369.0 193.9 L372.0 193.5 L375.0 194.3 L378.0 197.6 L381.0 201.6 L384.0 202.7 L387.0 200.5 L390.0 198.0 L393.0 198.1 L396.0 199.9 L399.0 200.7 L402.0 200.1 L405.0 199.9 L408.0 200.8 L411.0 200.7 L414.0 197.5 L417.0 193.0 L420.0 191.0 L423.0 192.9 L426.0 196.0 L429.0 197.3 L432.0 197.4 L435.0 198.2 L438.0 199.9 L441.0 200.1 L444.0 198.1 L447.0 196.7 L450.0 198.4 L453.0 202.1 L456.0 204.1 L459.0 202.6 L462.0 199.7 L465.0 198.0 L468.0 197.0 L471.0 195.1 L474.0 192.7 L477.0 192.5 L480.0 195.4 L483.0 198.8 L486.0 199.2 L489.0 197.0 L492.0 195.4 L495.0 196.3 L498.0 198.3 L501.0 199.1 L504.0 199.5 L507.0 201.3 L510.0 204.0 L513.0 204.5 L516.0 201.2 L519.0 196.7 L522.0 194.5 L525.0 195.4 L528.0 196.5 L531.0 196.1 L534.0 195.6 L537.0 196.6 L540.0 197.9 L543.0 197.1 L546.0 194.4 L549.0 193.3 L552.0 195.8 L555.0 200.3 L558.0 202.8 L561.0 202.7 L564.0 201.9 L567.0 201.9 L570.0 201.3 L573.0 198.6 L576.0 195.5 L579.0 195.0 L582.0 197.4 L585.0 199.6 L588.0 198.6 L591.0 195.6 L594.0 193.9 L597.0 194.2 L600.0 194.8 L603.0 194.6 L606.0 195.3 L609.0 198.6 L612.0 202.9 L615.0 204.4 L618.0 202.1 L621.0 199.0 L624.0 198.2 L627.0 199.1 L630.0 199.3 L633.0 198.3 L636.0 197.9 L639.0 199.0 L642.0 199.5 L645.0 197.0 L648.0 192.9 L651.0 190.9 L654.0 192.9 L657.0 196.3 L660.0 198.2 L663.0 198.8 L666.0 200.0 L669.0 201.7 L672.0 201.9 L675.0 199.5 L678.0 197.2 L681.0 197.8 L684.0 200.8 L687.0 202.6 L690.0 201.3 L693.0 198.4 L696.0 196.7 L699.0 196.0 L702.0 194.3 L705.0 192.1 L708.0 191.9 L711.0 195.2 L714.0 199.3 L717.0 200.7 L720.0 199.1"/>
+      <path d="M150.0 215.0 L153.0 212.6 L156.0 210.6 L159.0 211.7 L162.0 214.2 L165.0 215.4 L168.0 215.1 L171.0 215.2 L174.0 216.1 L177.0 215.4 L180.0 211.7 L183.0 207.3 L186.0 205.8 L189.0 207.9 L192.0 210.5 L195.0 211.1 L198.0 210.6 L201.0 211.0 L204.0 212.3 L207.0 212.2 L210.0 210.6 L213.0 210.0 L216.0 212.7 L219.0 216.9 L222.0 218.8 L225.0 217.0 L228.0 214.2 L231.0 212.7 L234.0 211.9 L237.0 210.0 L240.0 207.8 L243.0 207.8 L246.0 210.5 L249.0 212.9 L252.0 212.2 L255.0 209.3 L258.0 207.7 L261.0 209.0 L264.0 211.3 L267.0 212.4 L270.0 213.2 L273.0 215.5 L276.0 218.3 L279.0 218.5 L282.0 215.1 L285.0 211.0 L288.0 209.7 L291.0 211.1 L294.0 212.1 L297.0 211.3 L300.0 210.4 L303.0 210.8 L306.0 211.3 L309.0 209.7 L312.0 206.8 L315.0 206.2 L318.0 209.4 L321.0 213.9 L324.0 216.2 L327.0 215.9 L330.0 215.3 L333.0 215.6 L336.0 215.2 L339.0 212.9 L342.0 210.5 L345.0 210.8 L348.0 213.5 L351.0 215.0 L354.0 213.1 L357.0 209.5 L360.0 207.5 L363.0 207.7 L366.0 208.1 L369.0 207.8 L372.0 208.7 L375.0 212.2 L378.0 216.1 L381.0 217.1 L384.0 214.6 L387.0 212.1 L390.0 212.2 L393.0 213.9 L396.0 214.5 L399.0 213.8 L402.0 213.6 L405.0 214.5 L408.0 214.2 L411.0 210.9 L414.0 206.5 L417.0 204.9 L420.0 207.1 L423.0 210.3 L426.0 211.6 L429.0 211.8 L432.0 212.7 L435.0 214.3 L438.0 214.4 L441.0 212.3 L444.0 210.9 L447.0 212.6 L450.0 216.2 L453.0 217.9 L456.0 216.2 L459.0 213.2 L462.0 211.5 L465.0 210.5 L468.0 208.7 L471.0 206.4 L474.0 206.5 L477.0 209.7 L480.0 213.1 L483.0 213.4 L486.0 211.2 L489.0 209.7 L492.0 210.8 L495.0 212.7 L498.0 213.4 L501.0 213.7 L504.0 215.5 L507.0 218.0 L510.0 218.2 L513.0 214.6 L516.0 210.1 L519.0 208.1 L522.0 209.1 L525.0 210.2 L528.0 209.9 L531.0 209.6 L534.0 210.7 L537.0 212.1 L540.0 211.2 L543.0 208.6 L546.0 207.7 L549.0 210.5 L552.0 214.8 L555.0 217.2 L558.0 216.8 L561.0 215.9 L564.0 215.7 L567.0 214.9 L570.0 212.1 L573.0 209.0 L576.0 208.6 L579.0 211.2 L582.0 213.3 L585.0 212.3 L588.0 209.4 L591.0 207.9 L594.0 208.5 L597.0 209.1 L600.0 209.0 L603.0 209.8 L606.0 213.3 L609.0 217.4 L612.0 218.6 L615.0 216.1 L618.0 212.9 L621.0 212.1 L624.0 212.9 L627.0 213.0 L630.0 211.9 L633.0 211.5 L636.0 212.7 L639.0 213.1 L642.0 210.6 L645.0 206.6 L648.0 205.0 L651.0 207.3 L654.0 210.8 L657.0 212.7 L660.0 213.3 L663.0 214.4 L666.0 216.1 L669.0 216.0 L672.0 213.5 L675.0 211.1 L678.0 211.7 L681.0 214.7 L684.0 216.3 L687.0 214.7 L690.0 211.9 L693.0 210.3 L696.0 209.6 L699.0 208.0 L702.0 206.0 L705.0 206.2 L708.0 209.7 L711.0 213.8 L714.0 215.1 L717.0 213.4 L720.0 211.8"/>
+    </g>
+    <clipPath id="zuco-fixation-samples-clip-a"><rect x="220" y="168" width="100" height="60"/></clipPath>
+    <clipPath id="zuco-fixation-samples-clip-b"><rect x="640" y="168" width="80" height="60"/></clipPath>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="505" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="469" rx="14"/>
 
-  <!-- Row names, in the left gutter. -->
-  <g class="sans row" text-anchor="middle">
-    <text x="22" y="206" transform="rotate(-90 22 206)">EXAMPLE</text>
-    <text x="22" y="442" transform="rotate(-90 22 442)">COUNTS</text>
-  </g>
-
-  <!-- Column heads: the slot, then the two sides of the line every row falls on. -->
-  <g class="sans note">
-    <text x="72" y="34">slot kind</text>
-    <text x="272" y="34">rows found in a sentence buffer</text>
-    <text x="782" y="34">rows found in no buffer</text>
-  </g>
-
-  <!-- One lane per kind. -->
-  <g>
-    <rect class="chip" x="40" y="48" width="892" height="100" rx="8"/>
-    <rect class="chip" x="40" y="156" width="892" height="100" rx="8"/>
-    <rect class="chip" x="40" y="264" width="892" height="100" rx="8"/>
+  <!-- Top: the fixation slots as the file holds them, each its own copy of EEG. -->
+  <text class="cap sans" x="40" y="34">FIXATION SLOTS IN THE FILE</text>
+  <text class="sub mono small" x="40" y="86">word.rawEEG{k}</text>
+  <rect class="ghost" x="230" y="52" width="100" height="60" rx="6"/>
+  <rect class="ghost" x="430" y="52" width="130" height="60" rx="6"/>
+  <rect class="ghost" x="620" y="52" width="90" height="60" rx="6"/>
+  <g class="sans name">
+    <text class="w-slice" x="280" y="130" text-anchor="middle">slice</text>
+    <text class="w-prefix" x="495" y="130" text-anchor="middle">prefix slice</text>
+    <text class="w-own" x="665" y="130" text-anchor="middle">own</text>
   </g>
 
-  <!-- Left of this line are rows found in a sentence buffer; right of it, rows found in none. It breaks where an arrow passes. -->
-  <path class="edge" d="M772 24 V302 M772 318 V364"/>
-
-  <!-- The head of the prefix slice is a second copy of the end of sentence 1's buffer, bit for bit. -->
-  <path class="tieedge" d="M676.5 116 V180 M763.5 116 V180"/>
-
-  <!-- Lane 1, slice: the whole of eeg.npy, the two sentence buffers of the example, 6 and 5 rows. -->
-  <text class="mono value" x="272" y="65">eeg.npy</text>
-  <g class="sans note" text-anchor="middle">
-    <text x="404" y="65">sentence 0</text>
-    <text x="654" y="65">sentence 1</text>
-  </g>
-  <g>
-    <rect class="bytes" x="272" y="72" width="44" height="44"/>
-    <rect class="bytes" x="448" y="72" width="44" height="44"/>
-    <rect class="bytes" x="492" y="72" width="44" height="44"/>
-    <rect class="bytes" x="544" y="72" width="44" height="44"/>
-    <rect class="bytes" x="588" y="72" width="44" height="44"/>
-    <rect class="bytes" x="632" y="72" width="44" height="44"/>
-    <rect class="keybox" x="316" y="72" width="44" height="44"/>
-    <rect class="keybox" x="360" y="72" width="44" height="44"/>
-    <rect class="keybox" x="404" y="72" width="44" height="44"/>
-    <rect class="prefixbox" x="676" y="72" width="44" height="44"/>
-    <rect class="prefixbox" x="720" y="72" width="44" height="44"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="muted" x="294" y="98">0</text>
-    <text class="accent" x="338" y="98">1</text>
-    <text class="accent" x="382" y="98">2</text>
-    <text class="accent" x="426" y="98">3</text>
-    <text class="muted" x="470" y="98">4</text>
-    <text class="muted" x="514" y="98">5</text>
-    <text class="muted" x="566" y="98">6</text>
-    <text class="muted" x="610" y="98">7</text>
-    <text class="muted" x="654" y="98">8</text>
-    <text class="amber" x="698" y="98">9</text>
-    <text class="amber" x="742" y="98">10</text>
-  </g>
-  <path class="wire" d="M316.5 121 V126 H447.5 V121"/>
-  <text class="mono accent" x="382" y="139" font-size="11" text-anchor="middle">rows_in 3</text>
-  <text class="sans amber" x="720" y="139" font-size="11" text-anchor="middle">same bits</text>
-
-  <!-- Lane 2, prefix slice: eeg_prefix.npy holds the head again, then the tail. -->
-  <g class="sans amber" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="720" y="173">head</text>
-    <text x="824" y="173">tail</text>
-  </g>
-  <g>
-    <rect class="prefixbox" x="676" y="180" width="44" height="44"/>
-    <rect class="prefixbox" x="720" y="180" width="44" height="44"/>
-    <rect class="prefixbox" x="780" y="180" width="44" height="44"/>
-    <rect class="prefixbox" x="824" y="180" width="44" height="44"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="amber" x="698" y="206">0</text>
-    <text class="amber" x="742" y="206">1</text>
-    <text class="amber" x="802" y="206">2</text>
-    <text class="amber" x="846" y="206">3</text>
-  </g>
-  <path class="wire" d="M676.5 229 V234 H763.5 V229"/>
-  <path class="wire" d="M780.5 229 V234 H867.5 V229"/>
-  <g class="mono amber" font-size="11" text-anchor="middle">
-    <text x="720" y="247">rows_in 2</text>
-    <text x="824" y="247">own_rows 2</text>
+  <!-- Middle: eeg.npy, every sentence's EEG end to end; two sentence buffers of the example. -->
+  <text class="ink mono name" x="40" y="202">eeg.npy</text>
+  <rect class="card" x="150" y="168" width="570" height="60" rx="4"/>
+  <use href="#zuco-fixation-samples-traces" xlink:href="#zuco-fixation-samples-traces" class="tr-ink"/>
+  <line class="divider" x1="440" y1="164" x2="440" y2="232"/>
+  <g class="sub sans small" text-anchor="middle">
+    <text x="295" y="160">sentence 0</text>
+    <text x="580" y="160">sentence 1</text>
   </g>
 
-  <!-- Lane 3, own: eeg_own.npy holds every row. -->
-  <g>
-    <rect class="ownbox" x="780" y="288" width="44" height="44"/>
-    <rect class="ownbox" x="824" y="288" width="44" height="44"/>
-    <rect class="ownbox" x="868" y="288" width="44" height="44"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="green" x="802" y="314">0</text>
-    <text class="green" x="846" y="314">1</text>
-    <text class="green" x="890" y="314">2</text>
-  </g>
-  <path class="wire" d="M780.5 337 V342 H911.5 V337"/>
-  <text class="mono green" x="846" y="355" font-size="11" text-anchor="middle">own_rows 3</text>
+  <!-- Flashes where a search finds its rows. -->
+  <rect class="t-slice hit hit-a" x="220" y="165" width="100" height="66" rx="6" fill-opacity="0.5"/>
+  <rect class="t-prefix hit hit-b" x="640" y="165" width="80" height="66" rx="6" fill-opacity="0.5"/>
 
-  <!-- Lane heads: the kind and its slot in the example, the rows the slot reads, and what the search found. -->
-  <g>
-    <circle class="accent" cx="60" cy="74" r="4"/>
-    <circle class="amber" cx="60" cy="182" r="4"/>
-    <circle class="green" cx="60" cy="290" r="4"/>
+  <!-- What L2 keeps for each, said once the search ends. -->
+  <g class="says says-a">
+    <path class="b-slice" d="M220.5 234 v6 H319.5 v-6"/>
+    <text class="w-slice sans small" x="270.0" y="254" text-anchor="middle">a pointer: no rows stored</text>
   </g>
-  <g>
-    <text x="72" y="78"><tspan class="sans name">slice</tspan><tspan class="mono muted" font-size="10.5" dx="8">slot 0</tspan></text>
-    <text x="72" y="186"><tspan class="sans name">prefix slice</tspan><tspan class="mono muted" font-size="10.5" dx="8">slot 4</tspan></text>
-    <text x="72" y="294"><tspan class="sans name">own</tspan><tspan class="mono muted" font-size="10.5" dx="8">slot 5</tspan></text>
+  <g class="says says-b">
+    <path class="b-prefix" d="M640.5 234 v6 H769.5 v-6"/>
+    <text class="w-prefix sans small" x="770" y="254" text-anchor="end">head ends a buffer: stored whole</text>
   </g>
-  <g class="mono" font-size="11.5">
-    <text class="accent" x="72" y="98">eeg.npy[1..4]</text>
-    <text class="amber" x="72" y="206">eeg_prefix.npy[0..4]</text>
-    <text class="green" x="72" y="314">eeg_own.npy[0..3]</text>
-  </g>
-  <g class="sans note">
-    <text x="72" y="118">in one buffer: nothing new stored</text>
-    <text x="72" y="226">head ends a buffer: stored whole</text>
-    <text x="72" y="334">found in no buffer: stored whole</text>
+  <g class="says says-c">
+    <text class="w-own sans small" x="860" y="318" text-anchor="middle">in no buffer: stored whole</text>
   </g>
 
-  <!-- Each slot reads its rows from one file; the squares at each tip are that whole file. -->
-  <g class="wire" marker-end="url(#fix-arrow)">
-    <path d="M174 94 H269"/>
-    <path d="M222 202 H673"/>
-    <path d="M201 310 H777"/>
-  </g>
-  <g class="sans note">
-    <text x="180" y="88">reads</text>
-    <text x="228" y="196">reads</text>
-    <text x="207" y="304">reads</text>
+  <!-- Right: the two files that hold rows no pointer can reach. -->
+  <text class="ink mono small" x="785" y="124">eeg_prefix.npy</text>
+  <rect class="sheet" x="785" y="130" width="150" height="72" rx="6"/>
+  <text class="ink mono small" x="785" y="226">eeg_own.npy</text>
+  <rect class="sheet" x="785" y="232" width="150" height="72" rx="6"/>
+
+  <!-- The prefix slice's copy, drawn where it is stored. -->
+  <g class="seg copy-b">
+    <g transform="translate(155 -32)">
+      <rect class="t-prefix" x="640" y="168" width="130" height="60" rx="6" fill-opacity="0.85"/>
+      <use href="#zuco-fixation-samples-traces" xlink:href="#zuco-fixation-samples-traces" class="l-prefix" clip-path="url(#zuco-fixation-samples-clip-b)"/>
+      <g class="tr l-prefix">
+        <path d="M720.0 186.4 L723.0 186.1 L726.0 185.9 L729.0 184.3 L732.0 182.2 L735.0 181.8 L738.0 184.2 L741.0 189.2 L744.0 193.1 L747.0 191.6 L750.0 184.8 L753.0 178.2 L756.0 177.4 L759.0 181.6 L762.0 185.1 L765.0 183.8 L768.0 180.0"/>
+        <path d="M720.0 199.1 L723.0 198.9 L726.0 198.5 L729.0 196.5 L732.0 195.9 L735.0 198.3 L738.0 203.2 L741.0 206.9 L744.0 205.2 L747.0 198.2 L750.0 191.6 L753.0 191.0 L756.0 195.4 L759.0 199.0 L762.0 197.8 L765.0 194.2 L768.0 193.1"/>
+        <path d="M720.0 211.8 L723.0 212.7 L726.0 211.5 L729.0 210.0 L732.0 212.2 L735.0 217.1 L738.0 220.7 L741.0 218.7 L744.0 211.5 L747.0 205.0 L750.0 204.6 L753.0 209.2 L756.0 212.9 L759.0 211.8 L762.0 208.3 L765.0 207.5 L768.0 210.5"/>
+      </g>
+    </g>
   </g>
 
-  <!-- Counts: the fixation slots of two real files, by kind. Each kind's name heads its column of numbers. -->
-  <g class="sans note">
-    <text x="72" y="390">real file</text>
-    <text x="272" y="390">its fixation slots, by kind</text>
+  <!-- The slots, drawn where L2 keeps them; the animation brings each down from its place in the file. -->
+  <g class="seg seg-a">
+    <rect class="t-slice" x="220" y="168" width="100" height="60" rx="6" fill-opacity="0.85"/>
+    <use href="#zuco-fixation-samples-traces" xlink:href="#zuco-fixation-samples-traces" class="l-slice" clip-path="url(#zuco-fixation-samples-clip-a)"/>
   </g>
-  <g>
-    <circle class="accent" cx="683" cy="386" r="4"/>
-    <circle class="amber" cx="741" cy="386" r="4"/>
-    <circle class="green" cx="831" cy="386" r="4"/>
+  <g class="seg seg-b">
+    <rect class="t-prefix" x="640" y="168" width="130" height="60" rx="6" fill-opacity="0.85"/>
+    <use href="#zuco-fixation-samples-traces" xlink:href="#zuco-fixation-samples-traces" class="l-prefix" clip-path="url(#zuco-fixation-samples-clip-b)"/>
+    <g class="tr l-prefix">
+      <path d="M720.0 186.4 L723.0 186.1 L726.0 185.9 L729.0 184.3 L732.0 182.2 L735.0 181.8 L738.0 184.2 L741.0 189.2 L744.0 193.1 L747.0 191.6 L750.0 184.8 L753.0 178.2 L756.0 177.4 L759.0 181.6 L762.0 185.1 L765.0 183.8 L768.0 180.0"/>
+        <path d="M720.0 199.1 L723.0 198.9 L726.0 198.5 L729.0 196.5 L732.0 195.9 L735.0 198.3 L738.0 203.2 L741.0 206.9 L744.0 205.2 L747.0 198.2 L750.0 191.6 L753.0 191.0 L756.0 195.4 L759.0 199.0 L762.0 197.8 L765.0 194.2 L768.0 193.1"/>
+        <path d="M720.0 211.8 L723.0 212.7 L726.0 211.5 L729.0 210.0 L732.0 212.2 L735.0 217.1 L738.0 220.7 L741.0 218.7 L744.0 211.5 L747.0 205.0 L750.0 204.6 L753.0 209.2 L756.0 212.9 L759.0 211.8 L762.0 208.3 L765.0 207.5 L768.0 210.5"/>
+    </g>
   </g>
-  <g class="sans note">
-    <text x="692" y="390">slice</text>
-    <text x="750" y="390">prefix slice</text>
-    <text x="840" y="390">own</text>
-    <text x="912" y="390" text-anchor="end">other</text>
-  </g>
-
-  <g>
-    <rect class="chip" x="40" y="404" width="892" height="34" rx="8"/>
-    <rect class="chip" x="40" y="446" width="892" height="34" rx="8"/>
-  </g>
-  <g class="mono cell">
-    <text x="72" y="425">ZAB_NR</text>
-    <text x="72" y="467">YAC_NR</text>
-  </g>
-  <g class="sans note">
-    <text x="124" y="425">ZuCo 1.0</text>
-    <text x="124" y="467">ZuCo 2.0</text>
+  <g class="seg seg-c">
+    <rect class="t-own" x="815" y="238" width="90" height="60" rx="6" fill-opacity="0.85"/>
+    <g class="tr l-own">
+      <path d="M815.0 254.5 L818.0 254.0 L821.0 254.9 L824.0 258.1 L827.0 260.8 L830.0 259.9 L833.0 255.8 L836.0 252.2 L839.0 251.3 L842.0 251.6 L845.0 251.1 L848.0 250.4 L851.0 251.5 L854.0 253.9 L857.0 254.8 L860.0 252.7 L863.0 250.0 L866.0 250.2 L869.0 253.5 L872.0 256.7 L875.0 257.8 L878.0 257.9 L881.0 258.7 L884.0 259.2 L887.0 257.2 L890.0 253.1 L893.0 250.3 L896.0 251.2 L899.0 253.8 L902.0 254.7 L905.0 253.1"/>
+      <path d="M815.0 268.2 L818.0 269.2 L821.0 272.3 L824.0 274.7 L827.0 273.4 L830.0 269.2 L833.0 265.7 L836.0 264.9 L839.0 265.3 L842.0 264.8 L845.0 264.3 L848.0 265.6 L851.0 268.2 L854.0 269.0 L857.0 266.9 L860.0 264.3 L863.0 264.7 L866.0 268.1 L869.0 271.1 L872.0 272.0 L875.0 272.0 L878.0 272.7 L881.0 272.9 L884.0 270.7 L887.0 266.5 L890.0 263.9 L893.0 264.9 L896.0 267.6 L899.0 268.4 L902.0 266.8 L905.0 265.4"/>
+      <path d="M815.0 283.3 L818.0 286.4 L821.0 288.5 L824.0 286.9 L827.0 282.5 L830.0 279.2 L833.0 278.5 L836.0 279.0 L839.0 278.6 L842.0 278.2 L845.0 279.8 L848.0 282.4 L851.0 283.3 L854.0 281.1 L857.0 278.6 L860.0 279.2 L863.0 282.6 L866.0 285.5 L869.0 286.2 L872.0 286.0 L875.0 286.6 L878.0 286.6 L881.0 284.1 L884.0 279.9 L887.0 277.4 L890.0 278.7 L893.0 281.4 L896.0 282.2 L899.0 280.7 L902.0 279.4 L905.0 279.7"/>
+    </g>
   </g>
 
-  <!-- Bars, to scale: 392 px is every slot of the file, and a segment's outer edges (its border included) are its
-       kind's true share. "other" is under half a pixel wide in both files, so it is not drawn. -->
-  <g>
-    <rect class="keybox" x="272.5" y="411.5" width="368.76" height="19"/>
-    <rect class="prefixbox" x="642.26" y="411.5" width="14.1" height="19"/>
-    <rect class="ownbox" x="657.36" y="411.5" width="5.88" height="19"/>
-  </g>
-  <g>
-    <rect class="keybox" x="272.5" y="453.5" width="366.66" height="19"/>
-    <rect class="prefixbox" x="640.16" y="453.5" width="18.78" height="19"/>
-    <rect class="ownbox" x="659.94" y="453.5" width="3.12" height="19"/>
-  </g>
-  <g class="mono accent" font-size="11" font-weight="600">
-    <text x="281" y="425">94.3%</text>
-    <text x="281" y="467">93.8%</text>
-  </g>
+  <!-- Bottom: two real files, to scale: 600 px is every fixation slot; "other" is under one pixel in both. -->
+  <text class="cap sans" x="40" y="352">COUNTED IN TWO REAL FILES</text>
+  <rect class="k-slice" x="160.00" y="364" width="565.96" height="22"/>
+  <rect class="k-prefix" x="725.96" y="364" width="23.12" height="22"/>
+  <rect class="k-own" x="749.07" y="364" width="10.53" height="22"/>
+  <text class="on-accent mono num" x="170" y="379.5">94.3% slices</text>
+  <text class="ink mono num" x="40" y="379.5">ZAB_NR</text>
+  <text class="sub sans small" x="100" y="379.5">ZuCo 1.0</text>
+  <text class="sub sans small" x="772" y="379.5">237 prefix, 108 own, 4 other</text>
+  <rect class="k-slice" x="160.00" y="398" width="562.74" height="22"/>
+  <rect class="k-prefix" x="722.74" y="398" width="30.27" height="22"/>
+  <rect class="k-own" x="753.01" y="398" width="6.30" height="22"/>
+  <text class="on-accent mono num" x="170" y="413.5">93.8% slices</text>
+  <text class="ink mono num" x="40" y="413.5">YAC_NR</text>
+  <text class="sub sans small" x="100" y="413.5">ZuCo 2.0</text>
+  <text class="sub sans small" x="772" y="413.5">221 prefix, 46 own, 5 other</text>
 
-  <g class="mono cell" text-anchor="end">
-    <text x="716" y="425">5,802</text>
-    <text x="807" y="425">237</text>
-    <text x="861" y="425">108</text>
-    <text x="912" y="425">4</text>
-    <text x="716" y="467">4,108</text>
-    <text x="807" y="467">221</text>
-    <text x="861" y="467">46</text>
-    <text x="912" y="467">5</text>
-  </g>
+  <text class="ink sans small" x="40" y="450">Most fixations are rows of their sentence's EEG, so the parsed copy keeps a pointer; only the rest is stored twice.</text>
 </svg>

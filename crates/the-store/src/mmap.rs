@@ -8,16 +8,55 @@
 //! that another program may change.
 
 use std::fs::File;
+use std::ops::Deref;
 use std::path::Path;
 
 use crate::error::{StoreError, io};
 
-/// A read-only memory map of a whole file.
+/// A read-only memory map of a whole artifact file, read as `&[u8]` through [`Deref`].
+///
+/// Made by [`Artifact::map`](crate::Artifact::map), which maps only files the store holds, and, through
+/// [`Npy::open`](crate::Npy::open), by any caller that maps a file nothing rewrites or truncates while it is mapped
+/// (this module's contract). The bytes stay valid for as long as the value lives, also after the artifact is
+/// quarantined or collected.
+///
+/// # Examples
+///
+/// ```
+/// use the_store::{Determinism, Producer, Recipe, Store};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let root = tempfile::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// let recipe = Recipe::new("demo.weights", Producer::built_in("doc-example", "1"));
+/// let (artifact, _) =
+///   store.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("w.bin"), [1_u8, 2, 3])?))?;
+///
+/// let mapped = artifact.map("w.bin")?;
+/// assert_eq!(&*mapped, [1, 2, 3]);
+/// assert_eq!(mapped.len(), 3, "a slice's methods work through `Deref`");
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
-pub(crate) struct Mapped(
+pub struct Mapped(
   /// The mapping; unmapped when this is dropped.
   memmap2::Mmap,
 );
+
+impl Deref for Mapped {
+  type Target = [u8];
+
+  fn deref(&self) -> &[u8] {
+    &self.0
+  }
+}
+
+impl AsRef<[u8]> for Mapped {
+  fn as_ref(&self) -> &[u8] {
+    &self.0
+  }
+}
 
 impl Mapped {
   /// Maps `path`, which must be an immutable artifact file (see the module's safety contract).

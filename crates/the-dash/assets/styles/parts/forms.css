@@ -1,0 +1,250 @@
+/* Parts: buttons in four kinds, form fields and their layouts, notices and toasts, the labelled progress bar, the log
+   box and the job state chip. Each is shown in `kit.html`, and `parts/dom.js` and `parts/chips.js` build them:
+
+     .button                      secondary (the default); add .primary, .danger or .ghost, and .small
+     .field > label + control     a label (or, in a fieldset, a legend) over its control; .help under it; .field.wide
+                                  spans the grid
+     .check                       a checkbox and its words as one click target
+     .form-grid / .form-row       fields in auto-fitting columns / controls in a wrapping row (.push goes right)
+     .notice[data-tone]           info, success, warning or danger, inline; .toasts holds the passing ones
+     .progress-row                words over a .progress bar
+     .logbox                      monospace lines in a box of bounded height that scrolls
+     .chip.job[data-job]          queued, running, paused, succeeded, failed or cancelled */
+
+/* ---------------------------------------------------------------- buttons */
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.button.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.button.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: var(--danger-hover);
+  background: var(--danger-hover);
+}
+
+.button.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.button.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.button.small {
+  min-height: var(--control-small);
+  padding: 2px var(--space-2);
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+
+/* ---------------------------------------------------------------- fields */
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > label:not(.check),
+.field > legend {
+  padding: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.field > input:not([type='checkbox'], [type='radio']),
+.field > select,
+.field > textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.field > .help {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.field.wide {
+  grid-column: 1 / -1;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-small);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.form-row > .push {
+  margin-left: auto;
+}
+
+/* ---------------------------------------------------------------- notices and toasts */
+
+.notice {
+  --tone: var(--role-evaluation);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-left-width: 3px;
+  border-left-color: var(--tone);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
+  color: var(--text);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.notice > .icon {
+  margin-top: 2px;
+  color: var(--tone);
+}
+
+.notice > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.notice[data-tone='success'] {
+  --tone: var(--role-model);
+}
+
+.notice[data-tone='warning'] {
+  --tone: var(--role-caution);
+}
+
+.notice[data-tone='danger'] {
+  --tone: var(--danger);
+}
+
+.toasts {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  width: min(380px, calc(100vw - 2 * var(--space-4)));
+}
+
+.toast {
+  align-items: center;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+.toast > .button {
+  flex: none;
+  margin: -2px -6px -2px 0;
+}
+
+/* ---------------------------------------------------------------- progress and logs */
+
+.progress-row {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.progress-row > .progress-text {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logbox {
+  max-height: 320px;
+  min-height: 120px;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-small);
+  background: var(--surface-sunk);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+/* ---------------------------------------------------------------- job states */
+
+.chip.job {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.chip.job .icon {
+  color: var(--job-colour, var(--text-muted));
+}
+
+.chip.job[data-job='running'] {
+  --job-colour: var(--role-model);
+  border-color: color-mix(in srgb, var(--role-model) 50%, transparent);
+  background: var(--tint-model);
+}
+
+.chip.job[data-job='paused'] {
+  --job-colour: var(--role-caution);
+}
+
+.chip.job[data-job='succeeded'] {
+  --job-colour: var(--role-evaluation);
+}
+
+.chip.job[data-job='failed'] {
+  --job-colour: var(--danger);
+  border-color: var(--danger);
+  background: var(--tint-danger);
+}
+
+.chip.job[data-job='cancelled'] {
+  --job-colour: var(--role-floor);
+  color: var(--text-muted);
+}

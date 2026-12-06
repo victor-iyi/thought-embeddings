@@ -7,7 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Exposes `testing::reads`: a log of the read events (target `READS`) every thread emits, so a test can count reads.
+testing = []
+
 [dependencies]
+the-macros.workspace = true
 blake3 = { workspace = true, features = ["mmap"] }
 rayon.workspace = true
 serde.workspace = true
@@ -19,8 +24,7 @@ bytemuck.workspace = true
 zstd.workspace = true
 
 [build-dependencies]
-blake3.workspace = true
-toml.workspace = true
+the-lockfile.workspace = true
 
 [dev-dependencies]
 # Random splits of a body across writes, for the hashing writers.

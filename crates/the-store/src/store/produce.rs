@@ -6,10 +6,14 @@ use std::time::Instant;
 
 use super::lock::KeyLock;
 use super::staging::Staging;
-use super::{Artifact, Outcome, Store, now_unix_ms};
+use super::transfer::TierCopy;
+use super::verify::unreadable;
+use super::{Artifact, Lookup, Outcome, Store, now_unix_ms};
+use crate::cancel::Cancel;
 use crate::durable::sync_staging;
 use crate::error::{BoxError, StoreError, io};
 use crate::hashing::hash_files;
+use crate::io::{Lane, pool};
 use crate::key::{Key, Recipe};
 use crate::manifest::{self, Determinism, FORMAT, FileEntry, MANIFEST, Manifest, safe_path};
 
@@ -22,7 +26,8 @@ impl Store {
   ///
   /// The answer is the verified artifact and how it was obtained. Nothing `produce` writes is visible to a reader
   /// until the whole artifact is published. Only one producer of a key runs at a time on a machine: a second caller
-  /// waits, then gets the first one's result.
+  /// waits, then gets the first one's result. A new artifact is uploaded to the remote tier before this returns,
+  /// unless a background publisher is attached ([`Store::with_publisher`]): then it returns once the upload is queued.
   ///
   /// # Arguments
   ///
@@ -41,7 +46,8 @@ impl Store {
   ///   from a copy another store sharing this root (without sharing its locks) installed first.
   /// - [`StoreError::Corrupt`] if such a concurrently installed copy fails verification (it is quarantined), or a
   ///   fetched copy installed by such a store does.
-  /// - [`StoreError::Io`] or [`StoreError::Json`] if the store cannot be read or written.
+  /// - [`StoreError::Io`] or [`StoreError::Json`] if the store cannot be read or written, or, for a
+  ///   [`Determinism::Exact`] producer, the remote tier's manifest cannot be read; nothing is installed then.
   ///
   /// # Examples
   ///
@@ -86,6 +92,7 @@ impl Store {
   where
     F: FnOnce(&Path) -> Result<(), BoxError> + Send,
   {
+    crate::io::assert_off_runtime("Store::get_or_create");
     self.get_or_create_prehashed(recipe, determinism, |dir| produce(dir).map(|()| Vec::new()))
   }
 
@@ -132,27 +139,37 @@ impl Store {
   where
     F: FnOnce(&Path) -> Result<Vec<FileEntry>, BoxError> + Send,
   {
+    crate::io::assert_off_runtime("Store::get_or_create_prehashed");
     let key = recipe.key();
 
-    if let Some(artifact) = self.local(&key)? {
+    if let Some(artifact) = self.local_copy(&key)? {
       return Ok((artifact, Outcome::Hit));
     }
 
     // Everything under the key's lock (the producer, the hashing and syncing of the commit) runs apart.
-    self.apart(|| {
+    let (artifact, outcome, upload) = self.apart(|| {
       // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
       let lock = self.lock(&key)?;
 
-      if let Some(found) = self.lookup_held(&key)? {
-        return Ok(found);
-      }
+      let tier = match self.lookup_held(&key, &Cancel::new())? {
+        Lookup::Found(artifact, outcome) => return Ok((artifact, outcome, None)),
+        Lookup::Missing => TierCopy::Keep,
+        Lookup::CorruptOnTier => TierCopy::Replace,
+      };
 
       let staging = self.staging_dir(&key)?;
       let started = Instant::now();
       let supplied = produce(&staging).map_err(|source| producer_error(key, source))?;
 
-      self.commit(key, recipe, determinism, &staging, supplied, started, lock)
-    })
+      self.commit(key, recipe, determinism, &staging, supplied, started, lock, tier)
+    })?;
+
+    // Queued once `apart` has returned and the key's lock is gone: a caller that waits for room holds neither.
+    if let Some(copy) = upload {
+      self.queue_upload(&artifact, copy);
+    }
+
+    Ok((artifact, outcome))
   }
 
   // The producer runs before its key is known (a source hashed in the same pass that parses it), so it cannot hold the
@@ -212,10 +229,11 @@ impl Store {
   where
     F: FnOnce(&Path) -> Result<(Recipe, Vec<FileEntry>), BoxError> + Send,
   {
+    crate::io::assert_off_runtime("Store::create_keyed_after");
     let provisional = Key::from(blake3::hash(hint.as_bytes()));
 
     // The producer and the commit run under locks, so apart.
-    self.apart(|| {
+    let (artifact, outcome, upload) = self.apart(|| {
       // Declared before the staging, so it is released only after the staging is installed or removed.
       let _guard = self.lock_shared(&provisional)?;
       let staging = self.staging_dir(&provisional)?;
@@ -225,17 +243,27 @@ impl Store {
       let key = recipe.key();
       let lock = self.lock(&key)?;
 
-      if let Some((artifact, _)) = self.lookup_held(&key)? {
-        return Ok((artifact, Outcome::Raced));
-      }
+      let tier = match self.lookup_held(&key, &Cancel::new())? {
+        Lookup::Found(artifact, _) => return Ok((artifact, Outcome::Raced, None)),
+        Lookup::Missing => TierCopy::Keep,
+        Lookup::CorruptOnTier => TierCopy::Replace,
+      };
 
-      self.commit(key, &recipe, determinism, &staging, supplied, started, lock)
-    })
+      self.commit(key, &recipe, determinism, &staging, supplied, started, lock, tier)
+    })?;
+
+    // As in `get_or_create_prehashed`: queued after `apart`, with no lock held.
+    if let Some(copy) = upload {
+      self.queue_upload(&artifact, copy);
+    }
+
+    Ok((artifact, outcome))
   }
 
   /// Writes the manifest of a produced staging directory, installs it under the recipe's key and stamps it.
   ///
-  /// Releases `lock` once the local copy is in place, then publishes to the remote tier.
+  /// Releases `lock` once the local copy is in place, then publishes to the remote tier. With a background publisher
+  /// it uploads nothing and hands back how to upload instead, for the caller to queue once it has left `apart`.
   ///
   /// # Arguments
   ///
@@ -244,14 +272,16 @@ impl Store {
   /// * `supplied` - the producer's prehashed entries.
   /// * `started` - when the producer started, for [`Manifest::wall_ms`].
   /// * `lock` - the key's lock, held by the caller.
+  /// * `tier` - whether the remote tier's copy failed verification and is to be replaced by this one.
   ///
   /// # Errors
   ///
   /// [`StoreError::Prehashed`], [`StoreError::InvalidPath`], [`StoreError::ReservedPath`] or
   /// [`StoreError::SpecialFile`] for staging that cannot be published; [`StoreError::Nondeterministic`] for an exact
   /// producer that disagrees with the remote copy or with a copy another store installed first;
-  /// [`StoreError::Corrupt`] if that other copy fails verification; [`StoreError::Io`] or [`StoreError::Json`].
-  /// Nothing of this run is installed when any is returned.
+  /// [`StoreError::Corrupt`] if that other copy fails verification; [`StoreError::Io`] or [`StoreError::Json`], also
+  /// when an exact producer's check cannot read the remote tier's manifest. Nothing of this run is installed when any
+  /// is returned.
   #[expect(
     clippy::too_many_arguments,
     reason = "one private step shared by the two producing paths; each argument is a distinct thing they hold"
@@ -265,7 +295,8 @@ impl Store {
     supplied: Vec<FileEntry>,
     started: Instant,
     lock: KeyLock,
-  ) -> Result<(Artifact, Outcome), StoreError> {
+    tier: TierCopy,
+  ) -> Result<(Artifact, Outcome, Option<TierCopy>), StoreError> {
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = collect_files(key, staging, supplied)?;
 
@@ -282,25 +313,42 @@ impl Store {
 
     let manifest_hash = manifest.write_hashed(staging)?;
 
-    // A deterministic producer that disagrees with the remote copy is reported before anything is installed, so the
-    // disagreement is never served as a later hit.
-    if determinism == Determinism::Exact
-      && let Some(remote) = &self.remote
-      // A remote manifest that does not describe this key is not a copy of it.
-      && let Ok(Some(theirs)) = remote.manifest(&key)
-      && theirs.output != manifest.output
-    {
-      return Err(StoreError::Nondeterministic {
-        key,
-        local: manifest.output,
-        remote: theirs.output,
-      });
-    }
-
     // Durable before the rename makes them visible, so a stamp (written after it) never vouches for lost blocks.
     let mut durable: Vec<String> = manifest.files.iter().map(|file| file.path.clone()).collect();
     durable.push(MANIFEST.to_owned());
-    sync_staging(staging, &durable)?;
+
+    // A deterministic producer that disagrees with the remote copy is reported before anything is installed, so the
+    // disagreement is never served as a later hit. The tier is asked on the leaf lane while the flush runs.
+    let (checked, synced) = match &self.remote {
+      Some(remote) if determinism == Determinism::Exact => {
+        let (theirs, synced) = rayon::join(
+          || pool(Lane::Leaf).install(|| remote.manifest(&key)),
+          || sync_staging(staging, &durable),
+        );
+
+        (Some(theirs), synced)
+      }
+      _ => (None, sync_staging(staging, &durable)),
+    };
+
+    let tier = match checked {
+      Some(Ok(Some(theirs))) if theirs.output != manifest.output => {
+        return Err(StoreError::Nondeterministic {
+          key,
+          local: manifest.output,
+          remote: theirs.output,
+        });
+      }
+      // No copy there: the upload need not read the tier again first.
+      Some(Ok(None)) if tier == TierCopy::Keep => TierCopy::Absent,
+      Some(Ok(_)) | None => tier,
+      // A remote manifest that does not describe this key is not a copy of it.
+      Some(Err(error)) if unreadable(&error) => tier,
+      // A tier that could not be read has not answered: installing now would serve a disagreement as a hit.
+      Some(Err(error)) => return Err(error),
+    };
+
+    synced?;
 
     let dir = self.object_dir(&key);
 
@@ -324,9 +372,14 @@ impl Store {
 
     // The local copy is complete and stamped: waiters need not wait for the upload.
     drop(lock);
-    self.publish_remote(&artifact);
 
-    Ok((artifact, outcome))
+    if self.publishes_later() {
+      return Ok((artifact, outcome, Some(tier)));
+    }
+
+    self.publish_remote(&artifact, tier);
+
+    Ok((artifact, outcome, None))
   }
 }
 

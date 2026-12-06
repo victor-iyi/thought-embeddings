@@ -1,7 +1,5 @@
 //! The MAT reader turns every malformed or unsupported input into a typed error with its offset and path.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 #[path = "../common/mod.rs"]
 mod common;
 

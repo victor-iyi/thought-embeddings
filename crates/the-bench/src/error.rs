@@ -7,7 +7,9 @@
 //! use the_bench::{BenchError, check};
 //!
 //! assert!(check(1 + 1 == 2, "addition works").is_ok());
-//! assert!(matches!(check(false, "the artifact was created"), Err(BenchError::Check(claim)) if claim.contains("created")));
+//! let failed = check(false, "the artifact was created");
+//!
+//! assert!(matches!(failed, Err(BenchError::Check(claim)) if claim.contains("created")));
 //! ```
 
 use std::path::PathBuf;
@@ -26,7 +28,27 @@ use crate::options::USAGE;
 // One variant for each error type a suite's routine meets, so a routine propagates it with `?`.
 /// Everything that can stop a benchmark run.
 ///
-/// The [`Display`](std::fmt::Display) form of each variant is a complete sentence fit for a user.
+/// The [`Display`](std::fmt::Display) form of each variant is a complete sentence fit for a user; a wrapper names
+/// its own context and leaves the cause to [`std::error::Error::source`].
+///
+/// # Examples
+///
+/// ```
+/// use the_bench::{BenchError, check};
+/// use the_store::WithCauses;
+///
+/// let failed = check(false, "the artifact was created").map_err(|source| BenchError::Benchmark {
+///   name: "store/publish".to_owned(),
+///   source: Box::new(source),
+/// });
+/// let Err(error) = failed else { panic!("the check does not hold") };
+///
+/// assert_eq!(error.to_string(), r#"benchmark "store/publish" failed"#);
+/// assert_eq!(
+///   WithCauses(&error).to_string(),
+///   r#"benchmark "store/publish" failed: a benchmark's own check did not hold: the artifact was created"#
+/// );
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum BenchError {
   /// The store failed: opening it, publishing into it, or reading a report back.
@@ -54,7 +76,7 @@ pub enum BenchError {
   #[error(transparent)]
   Verdict(#[from] VerdictError),
   /// A scratch file or folder could not be made or read, or a child process could not be started.
-  #[error("I/O error at {path}: {source}")]
+  #[error("cannot read or write {path}")]
   Io {
     /// The path the operation touched.
     path: PathBuf,
@@ -62,7 +84,7 @@ pub enum BenchError {
     source: std::io::Error,
   },
   /// A report could not be written as JSON.
-  #[error("cannot write the report as JSON: {0}")]
+  #[error("cannot write the report as JSON")]
   Json(#[from] serde_json::Error),
   /// The workspace's `.env` file could not be read.
   #[error(transparent)]
@@ -71,7 +93,7 @@ pub enum BenchError {
   #[error("{0}\n\n{USAGE}")]
   Usage(String),
   /// A benchmark's closure, or the routine it measured, failed.
-  #[error("benchmark {name:?} failed: {source}")]
+  #[error("benchmark {name:?} failed")]
   Benchmark {
     /// The benchmark.
     name: String,
@@ -79,16 +101,18 @@ pub enum BenchError {
     source: BoxError,
   },
   /// Two benchmarks of one suite share a name; reports and comparisons go by name.
-  #[error("benchmark {0:?} is defined twice in one suite")]
+  #[error("benchmark {0:?} is defined twice in one suite; give each benchmark a name of its own")]
   Duplicate(String),
   /// A benchmark's closure returned without measuring anything, or measured twice.
   #[error("benchmark {0:?} must call `iter` (or one of its variants) exactly once")]
   NotMeasuredOnce(String),
   /// A check a benchmark makes on its own result did not hold (see [`check`]).
-  #[error("check failed: {0}")]
+  #[error("a benchmark's own check did not hold: {0}")]
   Check(String),
   /// A benchmark asked for scratch space outside a workspace and without `THE_STORE`.
-  #[error("no place for scratch files: run inside a thought-embeddings workspace or set THE_STORE")]
+  #[error(
+    "no place for scratch files: run inside a thought-embeddings workspace, or set THE_STORE to an absolute path"
+  )]
   NoScratch,
   /// The child process of a process benchmark failed, or did not report.
   #[error("the child process of benchmark {name:?} failed: {reason}")]

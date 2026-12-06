@@ -1,35 +1,31 @@
-//! `the verdict score` on the parity fixtures: the numbers the reference computes, with every metric's basis and floors.
+//! `the verdict score` on the committed synthetic cases: the numbers the library computes, with every metric's basis
+//! and floors.
 
-use serde_json::Value;
+use the::store::Cancel;
+use the::verdict::{Cosine, Gallery, GallerySpec, KS, NpzReadings, rank};
 
 use crate::common::{TestResult, text, the};
 use crate::{fixtures, json, metric, utf8};
 
-/// The subjects of the parity case `main`, from the reference file.
-fn subjects() -> Result<Vec<String>, Box<dyn std::error::Error>> {
-  let expected: Value = serde_json::from_slice(&std::fs::read(fixtures().join("parity/expected.json"))?)?;
-
-  Ok(
-    expected["cases"]["main"]["cross_subject_holdout_retrieval"]["by_holdout"]
-      .as_object()
-      .ok_or("holdouts")?
-      .keys()
-      .cloned()
-      .collect(),
-  )
+/// The case `main`.
+fn case_main() -> std::path::PathBuf {
+  fixtures().join("cases/case-main.npz")
 }
 
-/// The reference's numbers for the holdout `subject` of case `main`.
-fn reference(subject: &str) -> Result<Value, Box<dyn std::error::Error>> {
-  let expected: Value = serde_json::from_slice(&std::fs::read(fixtures().join("parity/expected.json"))?)?;
+/// The subjects of the case `main`, sorted.
+fn subjects() -> Result<Vec<String>, Box<dyn std::error::Error>> {
+  Ok(NpzReadings::open(case_main())?.readings.subjects().to_vec())
+}
 
-  Ok(expected["cases"]["main"]["cross_subject_holdout_retrieval"]["by_holdout"][subject].clone())
+/// The mean of a per-query column.
+fn mean(values: &[f64]) -> f64 {
+  values.iter().sum::<f64>() / f64::from(u32::try_from(values.len().max(1)).unwrap_or(u32::MAX))
 }
 
 #[test]
-fn a_holdout_scores_what_the_reference_computes_with_its_basis_and_floors() -> TestResult {
+fn a_holdout_scores_what_the_library_computes_with_its_basis_and_floors() -> TestResult {
   let dir = tempfile::tempdir()?;
-  let case = fixtures().join("parity/case-main.npz");
+  let case = case_main();
   let subject = subjects()?.into_iter().next().ok_or("a subject")?;
 
   let output = the(
@@ -50,24 +46,31 @@ fn a_holdout_scores_what_the_reference_computes_with_its_basis_and_floors() -> T
 
   let document = json(&output)?;
   let card = &document["scored"][0];
-  let reference = reference(&subject)?;
+
+  // The library's ranking of the same archive, holdout and gallery.
+  let archive = NpzReadings::open(&case)?;
+  let readings = &archive.readings;
+  let queries = readings.rows_of(readings.subject_index(&subject).ok_or("the subject")?);
+  let gallery = Gallery::cross_reader(GallerySpec::CrossReader, readings, &queries, &readings.all_rows())?;
+  let cosine = Cosine::new(&gallery, &archive.embeddings, &archive.embeddings)?;
+  let ranking = rank(&gallery, &cosine, &KS, &Cancel::new())?;
 
   assert_eq!(card["queries"], subject.as_str());
 
-  for (name, key) in [
-    ("top-1", "top1"),
-    ("top-5", "top5"),
-    ("top-10", "top10"),
-    ("mrr", "mrr"),
+  for (name, library) in [
+    ("top-1", mean(ranking.hits(1).ok_or("top-1")?)),
+    ("top-5", mean(ranking.hits(5).ok_or("top-5")?)),
+    ("top-10", mean(ranking.hits(10).ok_or("top-10")?)),
+    ("mrr", mean(&ranking.reciprocal)),
+    ("rank_percentile", mean(&ranking.rank_percentile)),
   ] {
-    let ours = metric(&card["scorecard"], name).ok_or(name)?["value"]
+    let printed = metric(&card["scorecard"], name).ok_or(name)?["value"]
       .as_f64()
       .ok_or("value")?;
-    let theirs = reference[key].as_f64().ok_or(key)?;
 
     assert!(
-      (ours - theirs).abs() <= 1e-9 * theirs.abs().max(1.0),
-      "{name}: {ours} against {theirs}"
+      (printed - library).abs() <= 1e-12,
+      "{name}: {printed} against {library}"
     );
   }
 
@@ -76,13 +79,13 @@ fn a_holdout_scores_what_the_reference_computes_with_its_basis_and_floors() -> T
   assert_eq!(top1["basis"]["dataset"], "case-main");
   assert_eq!(top1["basis"]["gallery"]["kind"], "cross_reader");
   assert_eq!(
-    top1["basis"]["queries"]["scored"].as_f64(),
-    reference["n_queries"].as_f64()
+    top1["basis"]["queries"]["scored"].as_u64(),
+    Some(ranking.scored() as u64)
   );
   assert_eq!(
     top1["floors"].as_array().map(Vec::len),
-    Some(6),
-    "length at 0, 1, 2 and each signature"
+    Some(7),
+    "length at 0, 1, 2, position and each signature"
   );
 
   Ok(())
@@ -92,7 +95,7 @@ fn a_holdout_scores_what_the_reference_computes_with_its_basis_and_floors() -> T
 fn a_loso_run_scores_every_subject_and_summarises_the_folds_and_the_rerun_finds_every_floor() -> TestResult {
   let dir = tempfile::tempdir()?;
   let store = dir.path().join("store");
-  let case = fixtures().join("parity/case-main.npz");
+  let case = case_main();
   let subjects = subjects()?;
 
   let args = [
@@ -137,7 +140,7 @@ fn a_loso_run_scores_every_subject_and_summarises_the_folds_and_the_rerun_finds_
 #[test]
 fn a_text_gallery_ranks_the_archives_text_vectors() -> TestResult {
   let dir = tempfile::tempdir()?;
-  let case = fixtures().join("parity/case-main.npz");
+  let case = case_main();
 
   let output = the(
     &dir.path().join("store"),
@@ -170,8 +173,8 @@ fn a_text_gallery_ranks_the_archives_text_vectors() -> TestResult {
 fn an_archive_without_texts_an_unknown_holdout_and_a_missing_file_are_refused() -> TestResult {
   let dir = tempfile::tempdir()?;
   let store = dir.path().join("store");
-  let plain = fixtures().join("npz/extract.npz");
-  let case = fixtures().join("parity/case-main.npz");
+  let plain = fixtures().join("npz/readings.npz");
+  let case = case_main();
 
   let no_texts = the(
     &store,
@@ -210,7 +213,7 @@ fn an_archive_without_texts_an_unknown_holdout_and_a_missing_file_are_refused() 
 /// The scorecard document of `args` run on the case `main` archive, or the failed output.
 fn run_case(extra: &[&str]) -> Result<std::process::Output, Box<dyn std::error::Error>> {
   let dir = tempfile::tempdir()?;
-  let case = fixtures().join("parity/case-main.npz");
+  let case = case_main();
   let mut args = vec!["verdict", "score", "--embeddings", utf8(&case)?, "--resamples", "50"];
   args.extend_from_slice(extra);
 
@@ -318,25 +321,20 @@ fn the_default_floors_leave_out_the_ones_a_band_makes_vacuous() -> TestResult {
     .ok_or("floors")?
     .clone();
 
-  assert_eq!(
-    floors.len(),
-    4,
-    "length 0 and the three signatures: length 1 and 2 equal chance in a band of 1"
-  );
+  // Bins of 3 words: only a tolerance of 3 or more matches every candidate of a bin whatever its lengths (a median
+  // may end in .5, so 3 and 5.5 share a bin that length 2 still splits), so every default length floor is kept.
+  assert_eq!(floors.len(), 7, "length 0, 1 and 2, position and the three signatures");
 
   let words = run_case(&["--gallery", "cross-reader-band:1"])?;
   let out = text(&words.stdout);
 
-  assert!(
-    out.contains("length +-1: left out") && out.contains("length +-2: left out"),
-    "{out}"
-  );
+  assert!(!out.contains("left out"), "{out}");
 
   // Asked for by name, a vacuous floor still runs, and the output says what it is.
-  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:1"])?;
+  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:3"])?;
 
   assert!(
-    text(&asked.stdout).contains("length +-1: kept as asked"),
+    text(&asked.stdout).contains("length +-3: kept as asked"),
     "{}",
     text(&asked.stdout)
   );

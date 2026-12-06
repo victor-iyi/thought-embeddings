@@ -48,6 +48,27 @@ pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Co
     })
   })?;
 
+  suite.bench("floors/position/fold", |b| {
+    let cohort = lazily(cohort, || Cohort::make(shape))?;
+    let gallery = gallery(cohort)?;
+
+    b.throughput_items(gallery.query_count() as u64);
+
+    b.try_iter(|| {
+      let ranking = floor_ranking(
+        &FloorSpec::Position,
+        &gallery,
+        &FloorInputs::default(),
+        &Fit::None,
+        &cancel,
+      )?;
+
+      ranked(&ranking, &gallery)?;
+
+      Ok(ranking)
+    })
+  })?;
+
   suite.bench("floors/signature/fold", |b| {
     let cohort = lazily(cohort, || Cohort::make(shape))?;
     let gallery = gallery(cohort)?;

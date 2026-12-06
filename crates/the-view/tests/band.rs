@@ -1,5 +1,5 @@
 //! Band power over the synthetic datasets: its shape, gaps that leave an epoch NaN, one artifact for every fold,
-//! refused bands, gathering for a batch, and the same bytes on one thread as on many.
+//! refused bands, gathering for a batch, the same bytes on one thread as on many, and a span longer than a block.
 
 pub mod common;
 
@@ -222,6 +222,76 @@ fn an_epoch_of_several_segments_is_the_row_weighted_mean_of_its_pieces_and_epoch
   }
 
   assert!(several > 0, "the fixture has an epoch of several segments");
+
+  Ok(())
+}
+
+#[test]
+#[expect(clippy::cast_precision_loss, reason = "channel numbers, far below 2^53")]
+fn a_run_longer_than_a_block_keeps_every_trials_amplitude_across_the_blocks_edge_on_any_thread_count() -> TestResult {
+  let build = |threads: usize| -> Result<_, Box<dyn std::error::Error>> {
+    let (_root, store) = scratch(&[("long", testing::long_trials)])?;
+
+    let power = on_threads(threads, || -> Result<_, ViewError> {
+      let view = View::open(&store, "long")?;
+      let frame = view.frame(&view.epochs(&Epoch::new(EventKind::Trial, "eeg"))?, &Signal::default())?;
+      let power = frame.band_power(&Bands::classic())?;
+
+      Ok((frame.all().to_vec(), power.values().to_vec(), power.report().missing))
+    })??;
+
+    Ok(power)
+  };
+
+  let (rows, values, missing) = build(8)?;
+
+  assert_eq!(missing, 1, "the trial across the gap");
+  // Compared as bits: the trial across the gap is NaN, which equals nothing.
+  let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+  let (alone_rows, alone, alone_missing) = build(1)?;
+
+  assert_eq!(
+    (&rows, bits(&values), missing),
+    (&alone_rows, bits(&alone), alone_missing),
+    "the same bytes on one thread"
+  );
+
+  // Four channels of five bands; alpha is the third. The filter's tail is 4,000 rows at 1 kHz with a 1 Hz edge: a
+  // trial that near a run's own edge is damped by it, so only those farther in are held to the sine's amplitude.
+  let (width, alpha, tail) = (4 * 5, 2, 4_000);
+  let mut checked = 0;
+
+  for (trial, values) in values.chunks_exact(width).enumerate() {
+    let (start, end) = (trial * 1000 + 700, trial * 1000 + 1200);
+
+    if start < testing::LONG_GAP + 10 && end > testing::LONG_GAP {
+      assert!(
+        values.iter().all(|value| value.is_nan()),
+        "trial {trial} crosses the gap"
+      );
+
+      continue;
+    }
+
+    let near_gap = end + tail > testing::LONG_GAP && start < testing::LONG_GAP + 10 + tail;
+
+    if start < tail || near_gap || end + tail > testing::LONG_ROWS {
+      continue;
+    }
+
+    for channel in 0..4 {
+      let (got, amplitude) = (f64::from(values[channel * 5 + alpha]), (channel + 1) as f64);
+
+      assert!(
+        (got - amplitude).abs() <= 1e-3 * amplitude,
+        "trial {trial}, channel {channel}: {got} against {amplitude}"
+      );
+    }
+
+    checked += 1;
+  }
+
+  assert!(checked > 70 && rows.len() == 99, "{checked} of {} trials", rows.len());
 
   Ok(())
 }

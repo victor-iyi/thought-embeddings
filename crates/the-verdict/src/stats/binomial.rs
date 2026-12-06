@@ -1,9 +1,10 @@
-//! Exact binomial upper tails: Python's form (for parity) and a tail summed in log space (for metrics).
+//! Exact binomial upper tails, summed in log space, and the Chernoff relative-entropy bound that inverts a binomial
+//! (or any `[0, 1]`) mean's lower tail.
 
 use super::as_f64;
 use super::lgamma::lgamma;
 
-/// Rounds half to even, as Python's `round` does: `round_half_even(2.5) == 2.0`, `round_half_even(3.5) == 4.0`.
+/// Rounds half to even (banker's rounding): `round_half_even(2.5) == 2.0`, `round_half_even(3.5) == 4.0`.
 ///
 /// # Examples
 ///
@@ -19,76 +20,13 @@ pub fn round_half_even(x: f64) -> f64 {
   x.round_ties_even()
 }
 
-/// The log of the binomial probability of `i` successes in `n` trials, with `ln p` and `ln (1 - p)` given, in the
-/// order Python evaluates `lgamma(n + 1) - lgamma(i + 1) - lgamma(n - i + 1) + i ln p + (n - i) ln q`.
+/// The log of the binomial probability of `i` successes in `n` trials, with `ln p` and `ln (1 - p)` given:
+/// `lgamma(n + 1) - lgamma(i + 1) - lgamma(n - i + 1) + i ln p + (n - i) ln q`, evaluated left to right.
 fn log_pmf(log_n: f64, n: u64, i: u64, log_p: f64, log_q: f64) -> f64 {
   #[expect(clippy::cast_precision_loss, reason = "trial counts stay far below 2^53")]
   let (n_f, i_f) = (n as f64, i as f64);
 
   log_n - lgamma(i_f + 1.0) - lgamma(n_f - i_f + 1.0) + i_f * log_p + (n_f - i_f) * log_q
-}
-
-/// Python's `sum` over floats (3.12 and later): Neumaier's compensated summation, the compensation added last only
-/// when it is finite and non-zero.
-fn neumaier_sum(values: impl Iterator<Item = f64>) -> f64 {
-  let (mut sum, mut compensation) = (0.0_f64, 0.0_f64);
-
-  for x in values {
-    let t = sum + x;
-
-    if sum.abs() >= x.abs() {
-      compensation += (sum - t) + x;
-    } else {
-      compensation += (x - t) + sum;
-    }
-
-    sum = t;
-  }
-
-  if compensation != 0.0 && compensation.is_finite() {
-    sum + compensation
-  } else {
-    sum
-  }
-}
-
-/// The probability of `hits` or more successes in `n` trials at rate `p`, exactly as the Python reference computes
-/// it: one minus the lower tail, so values below about 1e-16 collapse to 0.
-///
-/// The same early returns: 1 when `n <= 0`, `p` is not finite or not positive, or `hits <= 0`; `p` is clipped to 1,
-/// and 1 is returned there. Use [`binomial_tail`] for metrics; this one exists to reproduce reported numbers.
-///
-/// # Examples
-///
-/// ```
-/// use the_verdict::binomial_tail_python;
-///
-/// // Three or more heads in three fair tosses.
-/// assert!((binomial_tail_python(3, 3, 0.5) - 0.125).abs() < 1e-15);
-/// assert_eq!(binomial_tail_python(0, 3, 0.5), 1.0);
-/// ```
-#[must_use]
-pub fn binomial_tail_python(hits: i64, n: i64, p: f64) -> f64 {
-  if n <= 0 || !p.is_finite() || p <= 0.0 || hits <= 0 {
-    return 1.0;
-  }
-
-  let p = p.min(1.0);
-
-  if p >= 1.0 {
-    return 1.0;
-  }
-
-  // Both are positive here.
-  let (n, hits) = (n.unsigned_abs(), hits.unsigned_abs());
-  let (log_p, log_q) = (p.ln(), (1.0 - p).ln());
-
-  #[expect(clippy::cast_precision_loss, reason = "trial counts stay far below 2^53")]
-  let log_n = lgamma(n as f64 + 1.0);
-
-  let below = neumaier_sum((0..hits.min(n + 1)).map(|i| log_pmf(log_n, n, i, log_p, log_q).exp()));
-
-  (1.0 - below).clamp(0.0, 1.0)
 }
 
 /// The probability of `hits` or more successes in `n` trials at rate `p`, summed over the upper tail in log space,
@@ -154,4 +92,64 @@ pub(crate) fn rate_tail(rate: f64, n: usize, p: f64) -> f64 {
   let hits = hits.max(0.0) as u64;
 
   binomial_tail(hits, n as u64, p)
+}
+
+/// The halvings a relative-entropy bound bisects through: far past where an f64 interval stops shrinking.
+const KL_BISECTIONS: u32 = 200;
+
+/// The Bernoulli relative entropy `KL(a || q)` in nats, with `0 ln 0 = 0`; infinite where `q` is 0 or 1 and `a` is
+/// not.
+///
+/// # Examples
+///
+/// Private to the crate; `the_kl_lower_bound_inverts_the_chernoff_tail` in this module's tests shows it.
+pub(crate) fn kl_bernoulli(a: f64, q: f64) -> f64 {
+  let term = |x: f64, y: f64| {
+    if x <= 0.0 {
+      0.0
+    } else if y <= 0.0 {
+      f64::INFINITY
+    } else {
+      x * (x / y).ln()
+    }
+  };
+
+  term(a, q) + term(1.0 - a, 1.0 - q)
+}
+
+/// The one-sided Chernoff-KL lower confidence bound on the mean of `units` independent `[0, 1]` values whose mean is
+/// `mean`: `inf {q <= mean : units KL(mean || q) <= ln(1 / delta)}`, found by bisection and returned from below, so
+/// rounding never lifts it.
+///
+/// It holds for independent values of different means as well (their mean's lower tail is bounded the same way), and
+/// for a binomial count over `units` trials it is the relative-entropy form of the binomial tail's inversion. 0 for a
+/// mean of 0, no units or no confidence asked for (`delta >= 1`).
+///
+/// # Examples
+///
+/// Private to the crate; `the_kl_lower_bound_inverts_the_chernoff_tail` in this module's tests shows it.
+pub(crate) fn kl_lower(mean: f64, units: usize, delta: f64) -> f64 {
+  if mean <= 0.0 || units == 0 || delta >= 1.0 || mean.is_nan() {
+    return 0.0;
+  }
+
+  let mean = mean.min(1.0);
+  let level = (1.0 / delta).ln() / as_f64(units);
+  let (mut outside, mut inside) = (0.0, mean);
+
+  for _ in 0..KL_BISECTIONS {
+    let middle = f64::midpoint(outside, inside);
+
+    if middle <= outside || middle >= inside {
+      break;
+    }
+
+    if kl_bernoulli(mean, middle) <= level {
+      inside = middle;
+    } else {
+      outside = middle;
+    }
+  }
+
+  outside
 }

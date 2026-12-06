@@ -45,11 +45,14 @@ const MAX_STAGING_HOURS: u64 = u64::MAX / 3600;
 /// The `the store` actions and their options.
 #[derive(Debug, Subcommand)]
 pub enum Action {
-  /// Counts: artifacts, bytes, pins, stale staging, quarantine, remote tier.
+  /// Count the artifacts, bytes, pins, stale staging, quarantine and the remote tier.
+  #[command(after_long_help = examples!("the store status", "the --remote /mnt/tier store status"))]
   Status,
   /// List every artifact with its kind, size and key.
+  #[command(after_long_help = examples!("the store ls", "the --json store ls"))]
   Ls,
   /// Verify one artifact (or all) against its manifest; exits non-zero if any failed, after checking the rest.
+  #[command(after_long_help = examples!("the store verify", "the store verify 3f2a9c1e --force"))]
   Verify {
     /// The artifact's key, or the first characters of it; all artifacts when omitted.
     key: Option<KeyArg>,
@@ -58,29 +61,34 @@ pub enum Action {
     force: bool,
   },
   /// Pin an artifact so garbage collection keeps it and its inputs.
+  #[command(after_long_help = examples!("the store pin keep.zuco1 3f2a9c1e"))]
   Pin {
-    /// Pin name: letters, digits, '-', '_' and '.'.
+    /// The pin's name: letters, digits, '-', '_' and '.'.
     name: String,
     /// The artifact's key, or the first characters of it.
     key: KeyArg,
   },
   /// Remove a pin.
+  #[command(after_long_help = examples!("the store unpin keep.zuco1"))]
   Unpin {
-    /// Pin name.
+    /// The pin's name.
     name: String,
   },
-  /// List pins.
+  /// List the pins.
+  #[command(after_long_help = examples!("the store pins", "the --json store pins"))]
   Pins,
-  /// Remove artifacts no pin reaches, and stale staging. Reports only, unless --apply.
+  /// Remove the artifacts no pin reaches, and stale staging; reports only, unless --apply.
+  #[command(after_long_help = examples!("the store gc", "the store gc --apply --staging-hours 0"))]
   Gc {
-    /// Delete for real.
+    /// Delete for real; without it, only report what would go.
     #[arg(long)]
     apply: bool,
     /// Staging directories and quarantined artifacts older than this many hours are stale (0: all of them).
-    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u64).range(..=MAX_STAGING_HOURS))]
+    #[arg(long, value_name = "HOURS", default_value_t = 24, value_parser = clap::value_parser!(u64).range(..=MAX_STAGING_HOURS))]
     staging_hours: u64,
   },
-  /// Upload every local artifact the remote tier lacks.
+  /// Upload every local artifact the remote tier lacks, then every dataset pin whose artifact the tier holds.
+  #[command(after_long_help = examples!("the --remote /mnt/tier store push"))]
   Push,
 }
 
@@ -105,6 +113,11 @@ struct Unpinned<'a> {
 struct Pushed {
   /// Artifacts uploaded to the remote tier.
   uploaded: usize,
+  /// Dataset pins written to the remote tier.
+  pins: usize,
+  /// Dataset pins left alone because the tier's pin names another build.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  conflicts: Vec<String>,
 }
 
 /// Runs one `the store` action and returns its exit status: failure when `verify` found a bad artifact, and
@@ -223,16 +236,36 @@ pub fn run(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Resul
       }
     }
     Action::Gc { apply, staging_hours } => return gc(store, *apply, *staging_hours, json, cancel),
-    Action::Push => {
-      let uploaded = store.push()?;
-
-      if json {
-        emit(&Pushed { uploaded })?;
-      } else {
-        println!("uploaded {uploaded} artifacts");
-      }
-    }
+    Action::Push => push(store, json)?,
   }
 
   Ok(ExitCode::SUCCESS)
+}
+
+/// `the store push`: the artifacts the tier lacks, then the dataset pins, each conflict said.
+///
+/// # Errors
+///
+/// The store's and the tier's errors, and a JSON document that cannot be printed.
+fn push(store: &Store, json: bool) -> Result<()> {
+  let uploaded = store.push()?;
+  let pushed = store.push_pins()?;
+
+  if json {
+    emit(&Pushed {
+      uploaded,
+      pins: pushed.written,
+      conflicts: pushed.conflicts,
+    })?;
+
+    return Ok(());
+  }
+
+  println!("uploaded {uploaded} artifacts and {} pins", pushed.written);
+
+  for name in &pushed.conflicts {
+    println!("left {name} on the tier as it is: it names another build, made on another machine");
+  }
+
+  Ok(())
 }

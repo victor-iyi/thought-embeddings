@@ -21,6 +21,7 @@
 
 use rayon::prelude::*;
 use serde::Serialize;
+use the_store::Closed;
 
 // Converting a sample is a load, a rounding and a store, which one core does for hundreds of thousands of samples in
 // the time it takes to wake a second thread. A run is split only when it is long enough to win that time back; a
@@ -36,7 +37,7 @@ const LANES: usize = 8;
 
 /// The floating class of a source's sample matrices, and so of its sample columns.
 ///
-/// Either `single` (`f32`) or `double` (`f64`), little-endian.
+/// Either `single` (`f32`) or `double` (`f64`), little-endian; its name is the MATLAB class.
 ///
 /// # Examples
 ///
@@ -44,11 +45,11 @@ const LANES: usize = 8;
 /// use the_adapter::samples::Precision;
 ///
 /// assert_eq!(Precision::Double.bytes(), 8);
-/// assert_eq!(Precision::Single.class_name(), "single");
-/// assert_eq!(serde_json::to_string(&Precision::Double)?, "\"double\"");
+/// assert_eq!(Precision::Single.name(), "single");
+/// assert_eq!(serde_json::to_string(&Precision::ALL)?, r#"["single","double"]"#);
 /// # Ok::<(), serde_json::Error>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Precision {
   /// `single`: the columns are little-endian `f32`.
@@ -64,15 +65,6 @@ impl Precision {
     match self {
       Self::Single => 4,
       Self::Double => 8,
-    }
-  }
-
-  /// The MATLAB class of the sample matrices (`single`, `double`).
-  #[must_use]
-  pub const fn class_name(self) -> &'static str {
-    match self {
-      Self::Single => "single",
-      Self::Double => "double",
     }
   }
 }

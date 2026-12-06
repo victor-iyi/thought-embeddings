@@ -19,7 +19,7 @@ use crate::output::emit;
 
 /// What a build did, as `--json` prints it.
 #[derive(Debug, Serialize)]
-pub(super) struct BuildReport<'a> {
+pub(crate) struct BuildReport<'a> {
   /// The dataset id.
   dataset: &'a str,
   /// The dataset index artifact, pinned for the dataset.
@@ -79,7 +79,7 @@ impl<'a> BuildReport<'a> {
   ///
   /// `fetched` is what `--fetch` downloaded before the build, if it was given. `unmet` lists the capabilities the
   /// registry expects that the index lacks.
-  pub(super) fn new(summary: &'a BuildSummary, fetched: Option<&'a FetchSummary>, unmet: &'a [String]) -> Self {
+  pub(crate) fn new(summary: &'a BuildSummary, fetched: Option<&'a FetchSummary>, unmet: &'a [String]) -> Self {
     let unit = |unit: &'a UnitOutcome| UnitReport {
       name: &unit.name,
       native: unit.native,
@@ -110,7 +110,25 @@ impl<'a> BuildReport<'a> {
   }
 }
 
-/// Builds a dataset into the store and prints what was done.
+/// Builds a dataset into the store and prints what was done, as [`report`] does.
+///
+/// # Errors
+///
+/// Whatever [`the::ingest::build`] returns (a missing source folder, a malformed unit, an I/O error, cancellation),
+/// and what [`report`] returns.
+pub(super) fn build(
+  store: &Store,
+  adapter: &dyn Adapter,
+  root: &Path,
+  options: &Options,
+  json: bool,
+) -> Result<ExitCode> {
+  let summary = the::ingest::build(store, adapter, root, options)?;
+
+  report(store, &summary, None, json)
+}
+
+/// Prints what a build did.
 ///
 /// The text shows the summary and the dataset index. When something was lowered, it also shows the omissions summed
 /// over recordings. It warns when the registry expects capabilities the lowered data does not give.
@@ -120,22 +138,18 @@ impl<'a> BuildReport<'a> {
 ///
 /// # Errors
 ///
-/// Whatever [`the::ingest::build`] returns (a missing source folder, a malformed unit, an I/O error,
-/// cancellation), [`IngestError`] if the registry cannot be read or a recording's description cannot be read while
-/// omissions are summed, or the JSON report's write failure.
-pub(super) fn build(
+/// [`IngestError`] if the registry cannot be read or a recording's description cannot be read while omissions are
+/// summed, or the JSON report's write failure.
+pub(crate) fn report(
   store: &Store,
-  adapter: &dyn Adapter,
-  root: &Path,
-  options: &Options,
+  summary: &BuildSummary,
   fetched: Option<&FetchSummary>,
   json: bool,
 ) -> Result<ExitCode> {
-  let summary = the::ingest::build(store, adapter, root, options)?;
   let unmet = data::registry::unmet(&summary.dataset, summary.capabilities())?;
 
   if json {
-    emit(&BuildReport::new(&summary, fetched, &unmet))?;
+    emit(&BuildReport::new(summary, fetched, &unmet))?;
 
     return Ok(ExitCode::SUCCESS);
   }
@@ -277,10 +291,10 @@ mod tests {
     RecordingMeta {
       ir_version: IR_VERSION,
       id: RecordingId {
-        dataset: "demo".to_owned(),
-        subject: subject.to_owned(),
+        dataset: the::ir::DatasetId::from_static("demo"),
+        subject: the::ir::SubjectId::new(subject),
         session: None,
-        task: "read".to_owned(),
+        task: the::ir::TaskId::new("read"),
         run: None,
         aggregate: false,
       },

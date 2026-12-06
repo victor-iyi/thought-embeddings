@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::rules::{check_features, check_stream_descriptions};
 use crate::error::IrError;
+use crate::ids::{DatasetId, StreamName, SubjectId, TaskId};
 use crate::json::read_json;
 use crate::layout::{EventKind, IR_VERSION, RECORDING_JSON, SignalForm, StreamKind, event};
 use crate::montage::Montage;
@@ -35,7 +36,7 @@ use crate::text::{Level, TextTable};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamMeta {
   /// The stream's name, unique in the recording (`eeg`, `meg`, `gaze`); it names its folder.
-  pub name: String,
+  pub name: StreamName,
   /// What it carries.
   pub kind: StreamKind,
   /// Samples per second; finite and positive.
@@ -129,19 +130,23 @@ pub struct Omission {
 /// ```
 /// use the_ir::RecordingId;
 ///
-/// let id = RecordingId { session: Some("1".into()), ..RecordingId::new("demo", "S01", "reading") };
+/// use the_ir::{DatasetId, SubjectId, TaskId};
+///
+/// let demo = DatasetId::from_static("demo");
+/// let reading = RecordingId::new(demo, SubjectId::new("S01"), TaskId::new("reading"));
+/// let id = RecordingId { session: Some("1".into()), ..reading };
 /// assert_eq!((id.subject.as_str(), id.run, id.aggregate), ("S01", None, false));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RecordingId {
   /// The dataset's id.
-  pub dataset: String,
+  pub dataset: DatasetId,
   /// The subject's code, as the source gives it.
-  pub subject: String,
+  pub subject: SubjectId,
   /// The session, if the source has sessions.
   pub session: Option<String>,
   /// The task or condition (`NR`, `SR`, `listening`).
-  pub task: String,
+  pub task: TaskId,
   /// The run, if the source splits a session into runs.
   pub run: Option<String>,
   /// Whether this is an aggregate over subjects (a released grand average).
@@ -209,12 +214,12 @@ impl RecordingId {
   ///
   /// Set the other fields with struct update syntax, as in the [`RecordingId`] example.
   #[must_use]
-  pub fn new(dataset: impl Into<String>, subject: impl Into<String>, task: impl Into<String>) -> Self {
+  pub fn new(dataset: DatasetId, subject: SubjectId, task: TaskId) -> Self {
     Self {
-      dataset: dataset.into(),
-      subject: subject.into(),
+      dataset,
+      subject,
       session: None,
-      task: task.into(),
+      task,
       run: None,
       aggregate: false,
     }
@@ -345,115 +350,4 @@ fn named<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> BTreeMap<String, u
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::layout::NONE;
-
-  /// The plain way to count, as the oracle: one String per row, counted in a string-keyed map.
-  fn reference(events: &[[i64; event::WIDTH]], extents: usize, texts: &TextTable) -> RecordingCounts {
-    let mut counts = RecordingCounts {
-      extents: extents as u64,
-      ..RecordingCounts::default()
-    };
-
-    for row in events {
-      let name = EventKind::from_code(row[event::KIND]).map_or("unknown", EventKind::name);
-      *counts.events.entry(name.to_owned()).or_default() += 1;
-    }
-
-    for (_, level, _) in texts.iter() {
-      *counts.texts.entry(level.name().to_owned()).or_default() += 1;
-    }
-
-    counts
-  }
-
-  #[test]
-  fn counts_by_slot_equal_counting_by_name_row_by_row() -> Result<(), IrError> {
-    let mut texts = TextTable::new();
-
-    for (level, text) in [
-      (Level::Sentence, "One two."),
-      (Level::Sentence, "Three."),
-      (Level::Word, "One"),
-      (Level::Phoneme, "w"),
-      (Level::Passage, "A story."),
-    ] {
-      texts.insert(level, text)?;
-    }
-
-    let mut events: Vec<[i64; event::WIDTH]> = [0, 1, 1, 2, 2, 2, 3, 4, 4, -1, 5, 99, i64::MIN, 0]
-      .into_iter()
-      .map(|kind| [kind, NONE, NONE, 0, 0, 0])
-      .collect();
-
-    for extents in [0, 7] {
-      let counted = RecordingCounts::of(&events, extents, &texts);
-      assert_eq!(counted, reference(&events, extents, &texts));
-      assert_eq!(counted.events["unknown"], 4);
-
-      assert_eq!(
-        serde_json::to_string(&counted).ok(),
-        serde_json::to_string(&reference(&events, extents, &texts)).ok()
-      );
-    }
-
-    events.retain(|row| row[event::KIND] == 2);
-
-    let only = RecordingCounts::of(&events, 0, &TextTable::new());
-    assert_eq!(only, reference(&events, 0, &TextTable::new()));
-
-    assert_eq!(
-      only.events.keys().collect::<Vec<_>>(),
-      ["fixation"],
-      "empty kinds are absent"
-    );
-
-    assert!(only.texts.is_empty());
-
-    Ok(())
-  }
-
-  #[test]
-  fn a_large_table_counts_the_same_on_one_thread_and_on_many() -> Result<(), rayon::ThreadPoolBuildError> {
-    // Long enough to be counted in pieces on several cores, with a last piece that is not a whole one, and with
-    // every kind and two unknown codes mixed through it.
-    let events: Vec<[i64; event::WIDTH]> = (0..3 * PARALLEL_ROWS + 5)
-      .map(|row| [[0, 1, 2, 2, 3, 4, 1, -1, 7][row % 9], NONE, NONE, 0, 0, 0])
-      .collect();
-
-    let expected = reference(&events, 11, &TextTable::new());
-    assert_eq!(expected.events.values().sum::<u64>(), events.len() as u64);
-
-    for threads in [1, 2, 8] {
-      let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-      let counted = pool.install(|| RecordingCounts::of(&events, 11, &TextTable::new()));
-
-      assert_eq!(counted, expected, "{threads} threads");
-    }
-
-    Ok(())
-  }
-
-  #[test]
-  fn the_constructors_leave_every_optional_field_unset() {
-    let id = RecordingId::new("demo", "S01", "reading");
-
-    assert_eq!(
-      (id.dataset.as_str(), id.subject.as_str(), id.task.as_str()),
-      ("demo", "S01", "reading")
-    );
-
-    assert_eq!((id.session, id.run, id.aggregate), (None, None, false));
-
-    let provenance = Provenance::new("the_data::demo", 3, "S01.mat");
-
-    assert_eq!(
-      (provenance.adapter.as_str(), provenance.adapter_version),
-      ("the_data::demo", 3)
-    );
-
-    assert_eq!(provenance.source, "S01.mat");
-    assert!(provenance.omissions.is_empty() && provenance.notes.is_empty());
-  }
-}
+mod tests;

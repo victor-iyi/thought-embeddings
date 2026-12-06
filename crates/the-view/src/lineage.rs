@@ -31,6 +31,14 @@ pub(crate) fn ancestor(events: &[[i64; event::WIDTH]], event: i64, kind: i64) ->
     .map(|(row, _)| at(row))
 }
 
+/// The outermost event at or above `event`: the last of its ancestors, or `event` itself when it has none; `None`
+/// when `event` names no row.
+pub(crate) fn root(events: &[[i64; event::WIDTH]], event: i64) -> Option<usize> {
+  events.get(at(event))?;
+
+  Some(ancestors(events, event).last().map_or(at(event), |(row, _)| at(row)))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -57,6 +65,16 @@ mod tests {
     assert_eq!(ancestor(&events, 3, 0), Some(0));
     assert_eq!(ancestor(&events, 3, 4), None, "no trial above a fixation");
     assert_eq!(ancestor(&events, 99, 0), None);
+  }
+
+  #[test]
+  fn the_root_is_the_outermost_ancestor_or_the_event_itself() {
+    let events = [row(0, NONE), row(1, 0), row(2, 1), row(2, 1), row(4, NONE)];
+
+    assert_eq!(root(&events, 3), Some(0), "a fixation's sentence");
+    assert_eq!(root(&events, 0), Some(0), "a sentence is its own root");
+    assert_eq!(root(&events, 4), Some(4), "a trial without a parent");
+    assert_eq!(root(&events, 99), None, "no such event");
   }
 
   #[test]

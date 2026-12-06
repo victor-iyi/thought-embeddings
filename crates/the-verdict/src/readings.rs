@@ -53,23 +53,62 @@ pub struct ReadingColumns {
 /// # Ok::<(), the_verdict::VerdictError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "ReadingColumns", into = "ReadingColumns")]
+#[serde(try_from = "Written", into = "Written")]
 pub struct Readings {
   /// The validated columns.
   columns: ReadingColumns,
+  /// Each reading's presentation position in its recording, [`UNKNOWN_POSITION`] where unknown; `None` when the
+  /// source records no order at all.
+  positions: Option<Vec<u32>>,
+  /// Each reading's unit stimulus (a word reading's sentence), where it is not the reading's own stimulus.
+  units: Option<Vec<u64>>,
 }
 
-impl TryFrom<ReadingColumns> for Readings {
+/// A position [`Readings::with_positions`] stores for a reading whose presentation position is unknown.
+pub(crate) const UNKNOWN_POSITION: u32 = u32::MAX;
+
+/// A place [`Readings::place`] gives no reading: the presentation place is unknown.
+pub(crate) const UNKNOWN_PLACE: u64 = u64::MAX;
+
+/// The written form of [`Readings`]: its columns, and the positions beside them only when there are any, so readings
+/// without an order keep the bytes they had.
+#[derive(Serialize, Deserialize)]
+struct Written {
+  /// The columns.
+  #[serde(flatten)]
+  columns: ReadingColumns,
+  /// The positions, when recorded.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  positions: Option<Vec<u32>>,
+  /// The unit stimuli, when they are not the readings' own.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  units: Option<Vec<u64>>,
+}
+
+impl TryFrom<Written> for Readings {
   type Error = VerdictError;
 
-  fn try_from(columns: ReadingColumns) -> Result<Self, Self::Error> {
-    Self::new(columns)
+  fn try_from(written: Written) -> Result<Self, Self::Error> {
+    let mut readings = Self::new(written.columns)?;
+
+    if let Some(positions) = written.positions {
+      readings = readings.with_positions(positions)?;
+    }
+
+    match written.units {
+      Some(units) => readings.with_unit_stimuli(units),
+      None => Ok(readings),
+    }
   }
 }
 
-impl From<Readings> for ReadingColumns {
+impl From<Readings> for Written {
   fn from(readings: Readings) -> Self {
-    readings.columns
+    Self {
+      columns: readings.columns,
+      positions: readings.positions,
+      units: readings.units,
+    }
   }
 }
 
@@ -106,7 +145,109 @@ impl Readings {
     check_indexes("subject", &columns.subject, columns.subjects.len())?;
     check_indexes("task", &columns.task, columns.tasks.len())?;
 
-    Ok(Self { columns })
+    Ok(Self {
+      columns,
+      positions: None,
+      units: None,
+    })
+  }
+
+  /// The same readings with each one's presentation position in its recording: `positions[i]` for reading `i`,
+  /// `u32::MAX` where it is unknown.
+  ///
+  /// Two readings share a presentation place ([`Readings::place`]) when they share a task and a position: subjects
+  /// who saw the stimuli in one order meet each stimulus at one place.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Readings`] when `positions` does not hold one entry per reading.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0, 0, 1, 1],
+  ///   task: vec![0; 4],
+  ///   stimulus: vec![11, 12, 11, 12],
+  ///   length: vec![5, 7, 5, 7],
+  ///   recording: None,
+  /// })?
+  /// .with_positions(vec![0, 1, 0, u32::MAX])?;
+  ///
+  /// assert_eq!(readings.position(1), Some(1));
+  /// assert_eq!(readings.position(3), None, "u32::MAX means unknown");
+  /// assert_eq!(readings.place(0), readings.place(2), "both subjects saw text 11 first");
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn with_positions(mut self, positions: Vec<u32>) -> Result<Self, VerdictError> {
+    if positions.len() != self.len() {
+      return Err(VerdictError::Readings(format!(
+        "{} positions for {} readings",
+        positions.len(),
+        self.len()
+      )));
+    }
+
+    self.positions = Some(positions);
+
+    Ok(self)
+  }
+
+  /// The same readings with each one's unit stimulus: the stimulus a split holds out with it (a word reading's
+  /// sentence), where it is not the reading's own.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Readings`] when `units` is not one per reading.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0; 2],
+  ///   task: vec![0; 2],
+  ///   stimulus: vec![7, 8],
+  ///   length: vec![0; 2],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert_eq!(readings.unit_stimulus(1), 8, "a reading is its own unit until told otherwise");
+  /// assert_eq!(readings.with_unit_stimuli(vec![40, 40])?.unit_stimulus(1), 40);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn with_unit_stimuli(mut self, units: Vec<u64>) -> Result<Self, VerdictError> {
+    if units.len() != self.len() {
+      return Err(VerdictError::Readings(format!(
+        "{} unit stimuli for {} readings",
+        units.len(),
+        self.len()
+      )));
+    }
+
+    self.units = Some(units);
+
+    Ok(self)
+  }
+
+  /// The stimulus reading `row`'s unit is held out by: its sentence for a word reading, else its own stimulus.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn unit_stimulus(&self, row: usize) -> u64 {
+    self
+      .units
+      .as_ref()
+      .map_or(self.columns.stimulus[row], |units| units[row])
   }
 
   /// The number of readings.
@@ -137,6 +278,63 @@ impl Readings {
   #[must_use]
   pub fn columns(&self) -> &ReadingColumns {
     &self.columns
+  }
+
+  /// Readings `keep`, in that order, with the name tables whole and each kept reading's position, when recorded.
+  ///
+  /// # Errors
+  ///
+  /// As [`Readings::new`], which the cut columns pass through.
+  ///
+  /// # Panics
+  ///
+  /// When a row of `keep` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0, 0, 1],
+  ///   task: vec![0; 3],
+  ///   stimulus: vec![11, 12, 11],
+  ///   length: vec![5, 7, 5],
+  ///   recording: None,
+  /// })?
+  /// .with_positions(vec![0, 1, 0])?;
+  /// let cut = readings.rows(&[0, 2])?;
+  ///
+  /// assert_eq!(cut.len(), 2);
+  /// assert_eq!(cut.subjects(), readings.subjects(), "the name tables stay whole");
+  /// assert_eq!(cut.place(1), readings.place(2), "a kept reading keeps its position");
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn rows(&self, keep: &[usize]) -> Result<Self, VerdictError> {
+    let columns = &self.columns;
+    let pick = |column: &[u32]| keep.iter().map(|&row| column[row]).collect::<Vec<u32>>();
+
+    let cut = Self::new(ReadingColumns {
+      subjects: columns.subjects.clone(),
+      tasks: columns.tasks.clone(),
+      subject: pick(&columns.subject),
+      task: pick(&columns.task),
+      stimulus: keep.iter().map(|&row| columns.stimulus[row]).collect(),
+      length: pick(&columns.length),
+      recording: columns.recording.as_deref().map(pick),
+    })?;
+
+    let cut = match &self.positions {
+      Some(positions) => cut.with_positions(pick(positions))?,
+      None => cut,
+    };
+
+    match &self.units {
+      Some(units) => cut.with_unit_stimuli(keep.iter().map(|&row| units[row]).collect()),
+      None => Ok(cut),
+    }
   }
 
   /// The subject (a row of [`Readings::subjects`]) of reading `row`.
@@ -199,6 +397,38 @@ impl Readings {
     self.columns.recording.as_ref().map(|recording| recording[row])
   }
 
+  /// The presentation position of reading `row` in its recording, or `None` when it is unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// See [`Readings::with_positions`].
+  #[must_use]
+  pub fn position(&self, row: usize) -> Option<u32> {
+    let positions = self.positions.as_ref()?;
+
+    Some(positions[row]).filter(|&position| position != UNKNOWN_POSITION)
+  }
+
+  /// Where reading `row` was presented: its task and its position, one number, `None` when the position is unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// See [`Readings::with_positions`].
+  #[must_use]
+  pub fn place(&self, row: usize) -> Option<u64> {
+    self
+      .position(row)
+      .map(|position| (u64::from(self.columns.task[row]) << 32) | u64::from(position))
+  }
+
   /// The row of `name` in [`Readings::subjects`].
   #[must_use]
   pub fn subject_index(&self, name: &str) -> Option<u32> {
@@ -231,13 +461,40 @@ impl Readings {
 
   /// The median word count of each stimulus over its readings of known length.
   ///
-  /// The median is numpy's (the mean of the two middle values for an even count), so two readings of one text
-  /// segmented differently agree on one length.
+  /// The median is the middle value, or the mean of the two middle values for an even count, so two readings of one
+  /// text segmented differently agree on one length.
   #[must_use]
   pub fn stimulus_lengths(&self) -> BTreeMap<u64, f64> {
+    self.stimulus_lengths_where(|_| true)
+  }
+
+  /// [`Readings::stimulus_lengths`] over only the rows `keep` accepts, so a gallery's lengths come from the readings
+  /// it holds and from no other.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0, 1],
+  ///   task: vec![0; 2],
+  ///   stimulus: vec![7, 7],
+  ///   length: vec![4, 6],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert_eq!(readings.stimulus_lengths()[&7], 5.0);
+  /// assert_eq!(readings.stimulus_lengths_where(|row| row == 0)[&7], 4.0);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  #[must_use]
+  pub fn stimulus_lengths_where(&self, keep: impl Fn(usize) -> bool) -> BTreeMap<u64, f64> {
     let mut counts: BTreeMap<u64, Vec<f64>> = BTreeMap::new();
 
-    for row in 0..self.len() {
+    for row in (0..self.len()).filter(|&row| keep(row)) {
       let stimulus = self.columns.stimulus[row];
 
       if let Some(length) = self.length(row).filter(|_| stimulus != 0) {
@@ -321,6 +578,26 @@ mod tests {
 
     assert_eq!(lengths.get(&1), Some(&4.5), "the median of 4 and 5");
     assert_eq!(lengths.get(&2), Some(&6.0), "the unknown length is left out");
+
+    Ok(())
+  }
+
+  #[test]
+  fn positions_travel_with_the_readings_and_readings_without_them_keep_their_bytes()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let plain = Readings::new(columns())?;
+    let ordered = plain.clone().with_positions(vec![0, 1, 1, 0])?;
+
+    assert_eq!(serde_json::to_string(&plain)?, serde_json::to_string(&columns())?);
+    assert_eq!(
+      serde_json::from_str::<Readings>(&serde_json::to_string(&ordered)?)?,
+      ordered
+    );
+    assert!(
+      plain.clone().with_positions(vec![0]).is_err(),
+      "one position per reading"
+    );
+    assert_eq!(ordered.place(1), Some(1), "task 0, position 1");
 
     Ok(())
   }

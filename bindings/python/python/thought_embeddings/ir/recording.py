@@ -9,7 +9,6 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from .._native import ir as _native
@@ -22,11 +21,11 @@ from .layout import (
     EventKind,
     Float32Array,
     Int64Array,
+    RecordingRecord,
     UInt64Array,
     _group_rows,
     _map,
     _part_path,
-    _Record,
     _spans_path,
 )
 from .stream import Stream
@@ -55,7 +54,7 @@ class Recording:
         run (str | None): The run, if the source has runs.
         streams (tuple[Stream, ...]): The streams, in index order.
         feature_names (tuple[str, ...]): Feature column names of `features()`.
-        meta (Mapping[str, object]): The whole description (`recording.json`), provenance and omissions included.
+        meta (RecordingRecord): The whole description (`recording.json`), provenance and omissions included.
 
     Example:
         >>> recording = dataset.recording(0)
@@ -74,7 +73,7 @@ class Recording:
     feature_names: tuple[str, ...]
     # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
     # uses it.
-    meta: Mapping[str, object] = field(repr=False, hash=False)
+    meta: RecordingRecord = field(repr=False, hash=False)
     # One memory map per file for the recording's lifetime: re-mapping a part on every epoch costs more than reading
     # it. Keyed by the path relative to `root`, so a lookup builds no `Path`.
     _maps: dict[str, npt.NDArray[np.generic]] = field(default_factory=dict, repr=False, compare=False)
@@ -114,25 +113,23 @@ class Recording:
             >>> thought_embeddings.ir.Recording.open(recording.root) == recording
             True
         """
-        return Recording._from(cast(_Record, _native.open_recording(Path(path))))
+        return Recording._from(_native.open_recording(Path(path)))
 
     @staticmethod
-    def _from(record: _Record) -> Recording:
+    def _from(record: RecordingRecord) -> Recording:
         """Builds a recording from the native module's record of an opened recording."""
-        identity = cast(_Record, record['id'])
-        session = identity.get('session')
-        run = identity.get('run')
+        identity = record['id']
 
         return Recording(
-            root=Path(str(record['root'])),
-            dataset=str(identity['dataset']),
-            subject=str(identity['subject']),
-            session=None if session is None else str(session),
-            task=str(identity['task']),
-            run=None if run is None else str(run),
-            streams=tuple(Stream._from(stream) for stream in cast(list[_Record], record['streams'])),
-            feature_names=tuple(str(feature['name']) for feature in cast(list[_Record], record['features'])),
-            meta=MappingProxyType(dict(record)),
+            root=Path(record['root']),
+            dataset=identity['dataset'],
+            subject=identity['subject'],
+            session=identity['session'],
+            task=identity['task'],
+            run=identity['run'],
+            streams=tuple(Stream._from(stream) for stream in record['streams']),
+            feature_names=tuple(feature['name'] for feature in record['features']),
+            meta=record,
         )
 
     def _load(self, relative: str) -> npt.NDArray[np.generic]:
@@ -170,7 +167,8 @@ class Recording:
         """
         if (index := self._stream_indices.get(name)) is None:
             raise KeyError(
-                f'{self.subject}/{self.task} has no stream {name!r}; it has {[s.name for s in self.streams]}'
+                f'{self.subject}/{self.task} has no stream {name!r}; '
+                f'its streams are {", ".join(stream.name for stream in self.streams)}'
             )
 
         return index
@@ -326,7 +324,8 @@ class Recording:
         # A table row stores codes, not Python indices: -1 must not quietly name the last stream or span.
         if stream_code < 0 or span_code < 0:
             raise IndexError(
-                f'extent row {values} names stream {stream_code}, span {span_code}; codes are never negative'
+                f'extent row {values} names stream {stream_code} and span {span_code}, but a row names both by a '
+                'code from 0; pass a row of this recording, as `extents` returns them'
             )
 
         stream = self.streams[stream_code].name

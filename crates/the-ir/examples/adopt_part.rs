@@ -12,8 +12,8 @@
 
 use the_ir::layout::{self, span};
 use the_ir::{
-  Channel, ChannelKind, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId, RecordingWriter,
-  SignalForm, StreamKind, Unit,
+  Channel, ChannelKind, DatasetId, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId,
+  RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 };
 use the_store::NpyWriter;
 
@@ -25,13 +25,7 @@ const ROWS: u16 = 12;
 
 /// Runs each step in a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  let root = tempfile::tempdir_in(&tmp)?;
+  let root = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let (source, recording) = (root.path().join("source"), root.path().join("recording"));
   std::fs::create_dir_all(&recording)?;
 
@@ -49,7 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   );
 
   // 2. A recording with one stream of the same width as the file.
-  let id = RecordingId::new("demo", "S01", "reading");
+  let id = RecordingId::new(
+    DatasetId::from_static("demo"),
+    SubjectId::new("S01"),
+    TaskId::new("reading"),
+  );
   let provenance = Provenance::new("the_ir::examples::adopt_part", 1, "eeg.npy");
   let mut writer = RecordingWriter::create(&recording, id, SignalForm::Segmented, provenance, vec![])?;
 

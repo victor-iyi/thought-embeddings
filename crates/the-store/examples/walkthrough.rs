@@ -14,7 +14,7 @@ use the_store::{
 
 /// Runs each step in a fresh store under a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let scratch = scratch()?;
+  let scratch = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let store = Store::open(scratch.path().join("store"))?;
 
   println!("store at {}", store.root().display());
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   println!(
     "3. after tampering: {}",
-    caught.err().map(|error| error.to_string()).unwrap_or_default()
+    caught.err().map_or_default(|error| error.to_string())
   );
 
   let (_, outcome) = store.get_or_create(&source, Determinism::Exact, write_notes)?;
@@ -122,15 +122,4 @@ fn write_notes(dir: &Path) -> Result<(), BoxError> {
   std::fs::write(dir.join("notes.txt"), "four rows of three channels")?;
 
   Ok(())
-}
-
-/// A temporary directory under the workspace's `res/tmp`, removed when dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

@@ -6,7 +6,7 @@ use crate::run::Home;
 use crate::testing::TestResult;
 
 /// Every benchmark of the suite, in the order it runs them.
-const NAMES: [&str; 34] = [
+const NAMES: [&str; 36] = [
   "epochs/all/build",
   "epochs/all/hit",
   "epochs/first/build",
@@ -41,7 +41,28 @@ const NAMES: [&str; 34] = [
   "resample/build",
   "band/build",
   "band/hit",
+  "band/long",
+  "band/long/half",
 ];
+
+/// The rows that need the `fixtures` feature, which follow the others.
+#[cfg(feature = "fixtures")]
+const COHORT: &[&str] = &[
+  "legs/serial",
+  "open/narrowed",
+  "fit/loso-12-folds/cold",
+  "prefetch/36-recordings/slow-tier",
+  "fit/loso-12-folds/cold/zscore-subject",
+  "fit/loso-12-folds/cold/zscore-pool",
+  "fit/loso-12-folds/cold/euclidean-pool",
+  "fit/loso-12-folds/cold/zscore-pool/105-channels",
+  "fit/loso-12-folds/cold/euclidean-pool/105-channels",
+  "fit/euclidean/build/128-channels",
+];
+
+/// The same without the feature: none.
+#[cfg(not(feature = "fixtures"))]
+const COHORT: &[&str] = &[];
 
 #[test]
 fn a_quick_run_builds_and_hits_every_view_and_says_how_large_the_dataset_was() -> TestResult {
@@ -50,7 +71,7 @@ fn a_quick_run_builds_and_hits_every_view_and_says_how_large_the_dataset_was() -
 
   let names: Vec<&str> = run.report.measurements.iter().map(|m| m.name.as_str()).collect();
 
-  assert_eq!(names, NAMES);
+  assert_eq!(names, NAMES.iter().chain(COHORT).copied().collect::<Vec<_>>());
 
   assert!(
     run.report.measurements.iter().all(|m| m.throughput.is_some()),

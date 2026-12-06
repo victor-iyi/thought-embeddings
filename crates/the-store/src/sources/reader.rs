@@ -74,6 +74,7 @@ impl Store {
   pub fn open_source(&self, path: impl AsRef<Path>) -> Result<SourceReader, StoreError> {
     let entry = Self::entry(path.as_ref())?;
     let file = File::open(&entry.canonical).map_err(io_error(&entry.canonical))?;
+    tracing::trace!(target: crate::READS, path = %path.as_ref().display(), "opening a source");
     let before = Identity::of(&file.metadata().map_err(io_error(&entry.canonical))?);
 
     Ok(SourceReader {

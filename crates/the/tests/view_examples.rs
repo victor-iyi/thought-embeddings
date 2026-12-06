@@ -52,9 +52,7 @@ const SYNTHETIC: [(&str, Synthetic); 2] = [("reading", testing::reading), ("read
 fn with_no_arguments_an_example_reads_a_synthetic_dataset_in_a_scratch_store_removed_at_its_end() -> TestResult {
   let args = Arguments::try_parse_from(["example"])?;
 
-  let tmp = the::store::workspace_res()?
-    .ok_or("the tests run inside the workspace")?
-    .join("tmp");
+  let tmp = the::store::scratch_root()?;
 
   for (id, synthetic) in SYNTHETIC {
     let opened = args.common.open(id, synthetic)?;

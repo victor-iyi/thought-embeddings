@@ -1,213 +1,130 @@
-# thought_embeddings (Python)
+<!-- markdownlint-disable no-inline-html first-line-h1 no-blanks-blockquote -->
+<div align="center">
 
-The Python API of [thought-embeddings](../../README.md). It is a thin, typed layer over the Rust crates, so Python
-and the `the` command line never give different answers.
+# thought-embeddings for Python
 
-```sh
-uv sync                    # builds the Rust extension with maturin (Python 3.14+)
-uv run python -m pytest
-```
+**`import the`: the whole Rust core, typed, from Python.**
 
-| Distribution         | Import                         | Depends on |
-| -------------------- | ------------------------------ | ---------- |
-| `thought-embeddings` | `thought_embeddings`, or `the` | NumPy      |
+[![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab?logo=python&logoColor=white)](pyproject.toml)
+[![NumPy views](https://img.shields.io/badge/arrays-NumPy_views,_no_copy-013243?logo=numpy&logoColor=white)](#the-store)
+[![PyO3](https://img.shields.io/badge/binding-PyO3-b7410e?logo=rust&logoColor=white)](src)
 
-`import the` gives the very same package. Docs and examples use that name. How the two names fit together, and what
-to do if another package named `the` is installed, is in
-[Python](../../docs/guide/python.md#one-package-two-names).
+</div>
+
+The Python API of [thought-embeddings](../../README.md), a universal neural codec: any neural signal in, one shared
+space out. It is a thin, typed layer over the Rust crates, so Python and the `the` command line never give different
+answers: the same store, the same keys, the same scorecards.
 
 ```mermaid
 flowchart LR
   py["thought_embeddings<br/>(pure Python, typed)"] --> native["_native<br/>(PyO3 extension)"]
-  native --> rust["the-store · the-ingest · the-ir · the-data"]
+  native --> rust["the-store · the-ir · the-view · the-verdict · the-train · the-runs · the-dash · ..."]
   rust --> store[("res/store")]
   store -. "NPY, memory-mapped" .-> py
 ```
 
 Arrays come back as read-only views of store files. Nothing is copied, and no Rust runs when you read them.
 
+## Install
+
+```sh
+uv sync                    # builds the Rust extension with maturin (Python 3.14+)
+uv run python -m pytest    # the package's tests
+```
+
+| Distribution         | Import                         | Depends on |
+| -------------------- | ------------------------------ | ---------- |
+| `thought-embeddings` | `thought_embeddings`, or `the` | NumPy      |
+
+> [!TIP]
+> `import the` gives the very same package, and docs and examples use that name. If another package named `the` is
+> installed, write `import thought_embeddings as the`.
+> [Python: one package, two names](../../docs/guide.md#one-package-two-names) has the details.
+
+> [!NOTE]
+> A virtual environment is not relocatable. After moving or copying the repository, make it again:
+> `uv venv --clear && uv sync`.
+
+## A first session
+
+No data and no download: the [demo workspace](../../docs/glossary.md#demo-workspace) holds six synthetic readers and a
+tiny text encoder.
+
+```python
+import contextlib
+import tempfile
+
+import the
+
+demo = the.demo_workspace(tempfile.mkdtemp())
+store = the.Store(demo.store)
+
+# A dataset in THE-IR: the same calls read zuco1, zuco2 or any dataset an adapter lowers.
+data = the.ir.dataset(store, 'demo')
+print(data.subjects, sorted(data.capabilities))  # ('S1', ..., 'S6') ['montage.positions', ...]
+texts, recording = data.texts(), data.recording(0)
+for event, eeg in recording.epochs('sentence', 'eeg'):  # (samples, channels) float32, read-only
+    print(texts[recording.text(event)], eeg.shape)  # ('sentence', 'rain fell all night') (100, 4)
+    break
+
+# Train: one run per held-out subject.
+with contextlib.chdir(demo.root):  # the catalogue is found from the working directory
+    plan = the.train.plan(store, 'demo', 'demo', arms=['base'], seeds=[1])  # the keys `the train plan` prints
+    run = the.train.run(store, plan[0], device='flex')  # blocks; Ctrl-C stops it with its state kept
+
+print(run.report()['text'])  # Verdict's own scorecard: every metric with its basis and floors
+```
+
+The catalogue and the registry are found from the working directory; the store is always passed.
+
 ## Modules
 
-| Import       | Holds                                                                                                             |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `the`        | `init_logging`, `crates`, `CrateStatus`, `__version__`, and the store's names                                     |
-| `the.store`  | `Store`, `Artifact`, `StoreError`, `StoreStatus`                                                                  |
-| `the.ingest` | `fetch` (`FetchSummary`), `build`, `verify`, `source` (`SourceIndex`, `Unit`), `probe`, `DATASETS`, `IngestError` |
-| `the.ir`     | `dataset`, `Dataset`, `Recording`, `Stream`, `content_id`, `normalize`, the code tables, `IrError`                |
-| `the.data`   | native artifacts: `zuco` (`parse`, `corpus`, `Corpus`, `L2File`); `zuco1`, `zuco2` (bound to one corpus)          |
+| Import        | Holds                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the`         | `init_logging`, `__version__`, `demo_workspace`, and the store's names                                                                             |
+| `the.store`   | `Store`, `Artifact`, `StoreError`, `StoreStatus`                                                                                                   |
+| `the.ingest`  | `fetch` (`FetchSummary`), `build`, `verify`, `source` (`SourceIndex`, `Unit`), `probe`, `DATASETS`, `IngestError`                                  |
+| `the.ir`      | `dataset`, `Dataset`, `Recording`, `Stream`, `content_id`, `normalize`, the code tables, `IrError`                                                 |
+| `the.data`    | native artifacts: `zuco` (`parse`, `corpus`, `Corpus`, `L2File`); `zuco1`, `zuco2` (bound to one corpus)                                           |
+| `the.view`    | `View`, `Epochs`, `Masks`, `Splits`, `Frame`, `Fitted`, `Batch`, `Batches`, `synthetic`, `ViewError`                                               |
+| `the.verdict` | `Embeddings`, `Readings`, `score`, `loso`, `floors`, `Scorecard`, `Metric`, `Loso`, `VerdictError`                                                 |
+| `the.compute` | `devices`, `resolve`, `warm` (`WarmReport`, `WarmedRun`, `WarmShape`, `WarmTile`), `BACKENDS`, `BUILT`, `ComputeError`                             |
+| `the.models`  | `registry`, `entry`, `status`, `pin`, `fetch`, `add`, `verify`, `parity`, `ModelError`                                                             |
+| `the.text`    | `targets` (`TextTargets`), `pieces`, `encode`, `tokenize`, `TextError`                                                                             |
+| `the.nn`      | `describe`, `cost`, `embed` (computes when the store lacks it; `Embedded` with `readings`), `NnError`                                              |
+| `the.weights` | `formats`, `inspect`, `load`, `export` (`bpk`, `safetensors`, `torch`, `onnx`; Burn or PyTorch names; optimiser state), `to_torch`, `WeightsError` |
+| `the.train`   | `parts`, `Recipe`, `catalog`, `plan` (`Plan`, `PlannedRun`), `scratch` (`RunSpec`), `run`, `matrix`, `Exec`, `TrainError`                          |
+| `the.runs`    | `ls` (`RunSummary`), `open` (`Run`, `Event`, `Series`), `summary`, `verify` (`LineageReport`), `RunsError`                                         |
+| `the.dash`    | `serve` (`Dashboard`), `snapshot`, `DashError`                                                                                                     |
+| `the.aio`     | the awaitable twin of every long call, one module per area (`the.aio.ingest.fetch`, `the.aio.train.plan`)                                          |
 
-There is no module for views yet: the `the-view` crate has no Python API.
+> [!IMPORTANT]
+> Inside a coroutine, use the `the.aio` name. The blocking one would block the event loop. Every long call also takes
+> `cancel=`.
+
+## Training
+
+- Training runs on a thread of the extension, with the interpreter released. `run(..., wait=False)` returns at once;
+  `run.wait()` waits, and `run.events(follow=True)` reads new events as they are written. No callback runs per step.
+- Ctrl-C while waiting is a stop: the run finishes its update and publishes a state, then `KeyboardInterrupt` is
+  raised. The same call again continues the run.
+- `run.pause()`, `run.resume()`, `run.stop()` and `run.seal()` send the requests `the runs pause` sends.
+- `recipe.replace({'loss.band': 2})` swaps one part; `the.train.scratch(recipe, dataset=..., held_out=...)` runs a
+  recipe outside the catalogue, marked scratch.
+- In a notebook, a `Run`, a `Plan` and a `Scorecard` draw the dashboard's own score bars, with the same refusals.
 
 ## The store
 
-```python
-import tempfile
+`the.Store()` opens the same store the command line does, and `verify_many` checks many artifacts at once.
+[How it fits together](../../docs/architecture.md) explains the store; the calls are in the `.pyi` stubs.
 
-from the import Store, crates
+## Datasets, the engine and ZuCo
 
-store = Store(tempfile.mkdtemp())  # scratch store; Store() opens the real one
-key, outcome = store.put_bytes('demo.note', 'note.txt', b'hello')  # 'created', then 'hit'
-print(store.status())
-print(crates())  # where every crate stands
-```
-
-`Store()` finds its root the way the command line does: an absolute `$THE_STORE`, else `res/store` in the workspace.
-The workspace is found from the working directory or from the package itself. Outside a workspace you must pass a
-root.
-
-`Store(root, remote=dir)` attaches a directory as a remote tier. An artifact missing locally is then fetched from it
-instead of being made again. `Store()` attaches none.
-
-| Call                       | Gives                                                                    |
-| -------------------------- | ------------------------------------------------------------------------ |
-| `put_bytes(kind, name, b)` | the key, and `'created'`, `'hit'`, `'fetched'` or `'raced'`              |
-| `artifact(key)`            | the artifact, verified once: its `kind`, `files`, `dir` and `path(name)` |
-| `path(key, name)`          | one file of it; verifies the artifact on every call                      |
-| `verify(key)`              | `'stamped'` or `'hashed'`; a mismatch quarantines the artifact           |
-| `verify_many(keys)`        | many at once: one `(key, how, error)` per key, past any failure          |
-| `pin(name, key)`, `pins()` | names that `the store gc` keeps; Python has no `gc` of its own           |
-| `keys()`                   | every artifact, oldest first; reads each manifest                        |
-| `fingerprint(path)`        | the BLAKE3 of a file outside the store, cached                           |
-| `group_hash(key, prefix)`  | the hash of one group of files, from the manifest alone: no file is read |
-| `sweep_staging()`          | removes what interrupted producers left behind                           |
-| `status()`, `root`         | counts (artifacts, bytes, pins, quarantine, staging); the store's folder |
-
-### `verify_many`
-
-`verify(key)` raises on the first bad artifact. `verify_many(keys)` checks several at a time and carries on.
-
-```python
-for key, how, error in store.verify_many(store.keys()):
-    print(key[:8], how or error)
-```
-
-- You get one `(key, how, error)` per key, in the order you asked.
-- For an artifact that passed, `how` is `'stamped'` or `'hashed'` and `error` is `None`.
-- For one that did not, `how` is `None` and `error` says why. A file that does not match quarantines its artifact.
-- `force=True` hashes every file, even one whose size and change time are unchanged.
-- It runs on a worker thread, so Ctrl-C stops it before the next artifact.
-
-A store opened inside the workspace but outside its `res/` folder raises a `UserWarning`: a store beside the code is
-easy to lose track of.
-
-## Datasets in THE-IR
-
-```python
-import the
-from the import ir
-
-store = the.Store()
-zuco = the.ingest.build(store, 'zuco1')  # parse, lower, index, pin; fetch=True downloads first
-print(sorted(zuco.capabilities))
-print(zuco.missing(['neural.word_onset | neural.fixation']))  # what an experiment needs and this lacks
-
-recording = zuco.recording(0)
-
-for event, samples in recording.epochs('fixation', 'eeg'):
-    ...  # (rows, channels) float32 views into the store
-
-texts = zuco.texts()  # content id -> (level, text)
-assert ir.dataset(store, 'zuco1') == zuco  # read back without building
-```
-
-Every table is an NPY file (`events()`, `extents()`, `spans(stream)`, `part(stream, k)`, `features()`, ...). It is
-mapped read-only and checked by Rust when the recording opens. Codes index `EVENT_KINDS`, `LEVELS`, `TIMINGS` and
-`ROLES`. A stream's `kind` is one of `STREAM_KINDS`. The dtype and shape of each reader are in
-[Python](../../docs/guide/python.md#what-comes-back-as-an-array).
-
-To read one event instead of every event of a kind:
-
-| Call                             | Gives                                                                  |
-| -------------------------------- | ---------------------------------------------------------------------- |
-| `recording.epoch(event, stream)` | the event's samples in that stream, or `None`                          |
-| `recording.children(event)`      | the events it is the parent of: a sentence's words, a word's fixations |
-| `recording.text(event)`          | the content id of what it presents; look it up in `texts`              |
-
-`zuco.recording(i)` returns the same object while you still hold it. So a recording is checked and mapped once.
-
-| Mistake                     | Raises       |
-| --------------------------- | ------------ |
-| unknown stream              | `KeyError`   |
-| unknown event kind          | `ValueError` |
-| event row outside the table | `IndexError` |
-| artifact fails its checks   | `IrError`    |
-
-## The engine
-
-| Call                | Does                                                        | Returns                     |
-| ------------------- | ----------------------------------------------------------- | --------------------------- |
-| `fetch(store, id)`  | downloads the published files: parallel, resumable, checked | a `FetchSummary`            |
-| `build(store, id)`  | parses and lowers once; a rerun does no work                | the `ir.Dataset` it pinned  |
-| `verify(store, id)` | checks the native parse against an independent reader       | the `SourceIndex` it pinned |
-| `source(store, id)` | reads the source index: one `Unit` per recording            | a `SourceIndex`, or `None`  |
-| `probe(path)`       | reads a MAT v5 file's schema (a v7.3 file is refused)       | a `Probe`                   |
-
-How the engine works underneath is in [The ingest engine](../../docs/ingest/README.md).
-
-- The source folder defaults to `$THE_DATA/<id>`, else `res/data/<id>`. The reference folder for `verify` defaults to
-  `$THE_PARITY/<id>`, else `res/parity/<id>`.
-- `fetch`, `build` and `verify` run on a Rust worker thread, and so do the lookups behind `source` and `ir.dataset`.
-  So **Ctrl-C works**: units that were running leave nothing behind, finished units stay, and a rerun does only the
-  rest.
-- `build` and `verify` return the index they just pinned. They do not read it back from the store.
-- `verify` raises `IngestError` if a unit failed, or if a unit has no reference digest. Pass `allow_missing=True` to
-  accept a partial check; the dataset then stays unverified. The rule and the message are the engine's, the same as
-  `the ingest verify`.
-- `fetch(..., downloads=n)` and `build(..., fetch=True, downloads=n)` set how many files download at once: at most
-  6, which is also the default.
-- `fetch` no longer takes `jobs=`: the option is `downloads=`, and the old name raises `TypeError`. (The command
-  line still reads `the ingest fetch --jobs` as `--downloads`.)
-- `build(..., downloads=n)` without `fetch=True` raises `ValueError`, as `the ingest build --downloads` is refused
-  without `--fetch`.
-
-### `FetchSummary`
-
-`fetch` returns a `FetchSummary`. It reads as the sequence of its files (`len`, indexing, iteration).
-
-| Field         | Meaning                                                                                  |
-| ------------- | ---------------------------------------------------------------------------------------- |
-| `root`        | the source folder                                                                        |
-| `files`       | every file the adapter reads, each with `path`, `bytes` and `outcome`                    |
-| `downloaded`  | bytes of the files this run completed, the part a resumed file already had included      |
-| `transferred` | bytes this run received from the hosts                                                   |
-| `leftovers`   | partial downloads (`*.part` and the state beside one) that no fetched file will complete |
-| `seconds`     | how long the fetch took                                                                  |
-
-- An `outcome` is `'present'`, `'downloaded'` or `'resumed'`.
-- `transferred` is less than `downloaded` when a file was resumed. It is more when a host would not resume and sent
-  a file again from its start.
-- `leftovers` are paths relative to `root`. They are reported, never removed.
-- A rerun that found everything in place shows every outcome `'present'`, `downloaded == 0` and `transferred == 0`.
-
-### The native build record
-
-`the.ingest.build` wraps `the.ingest._native.build`, which returns a plain dict of what the run did:
-
-| Key                        | Meaning                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| `dataset`, `key`, `source` | the dataset id, the dataset index's key, the source index's key                |
-| `parsed`, `lowered`        | units parsed and lowered by this run                                           |
-| `raced`                    | parses and lowerings done twice, because another run published the same first  |
-| `nothing_done`             | true when every artifact was already in the store                              |
-| `capabilities`, `unmet`    | what the data allows; what `datasets/registry.toml` expects and the data lacks |
-
-`raced` is normally 0. A capability in `unmet` makes `build` emit a `UserWarning`.
-
-## The ZuCo corpora's native parse
-
-```python
-import the
-from the.data import zuco1
-
-corpus = zuco1.parse(the.Store())  # built once, ever
-file = corpus.file('ZAB', 'NR')
-eeg = file.eeg()  # (rows, 105) float32 numpy.memmap
-sentence = file.sentence_eeg(0)  # a plain array that views eeg: no copy
-segment = file.segment_eeg(12)  # one fixation's (T, 105) EEG, or None
-```
-
-`zuco1.corpus(store)` reads without building. `zuco2` is the same for ZuCo 2.0, with `float64` arrays. Every `L2File`
-method and constant is in [Python](../../docs/guide/python.md#the-zuco-readers-datazuco-zuco1-zuco2).
+| You want to                     | Call                                                                                       | Read more                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| read a built dataset back       | `the.ir.dataset(store, id)`; a `Recording` gives every table as a read-only NPY view       | [From Python](../../docs/data.md#from-python)             |
+| fetch, build, verify, probe     | `the.ingest.fetch`, `build`, `verify`, `source`, `probe`; Ctrl-C stops all of them cleanly | [The ingest engine](../../docs/data.md#the-ingest-engine) |
+| the ZuCo corpora's native parse | `the.data.zuco1` and `zuco2`: the native L2 artifacts, memory-mapped                       | [ZuCo](../../docs/data.md#zuco)                           |
 
 ## Logging
 
@@ -228,34 +145,62 @@ the.init_logging()  # Rust events -> logger `thought_embeddings.*`
 
 Calls that touch the disk release the interpreter, and the module is marked safe for free-threaded Python.
 
+## Devices
+
+One build serves every machine of its operating system. macOS builds Metal, and Linux and Windows build CUDA and
+Vulkan; each loads its driver when first used. `device='auto'` takes the first one that finds a device and falls back
+to Flex, the CPU backend, so a machine with no GPU still works. `the.compute.BUILT` lists what the build holds, and
+`uv run python examples/host/devices.py` shows what this machine can open.
+
+> [!NOTE]
+> ROCm is the one opt-in: `maturin develop --release --features rocm`.
+
 ## Examples
 
-The nine scripts in [`examples/`](examples/) each show one thing: `store_basics.py`, `pins_and_errors.py`,
-`remote_tier.py`, `crate_status.py`, `ingest_corpus.py`, `read_ir.py`, `sentence_eeg.py`, `probe_mat.py` and
-`verify_parity.py`. Run one from `bindings/python` as `uv run python examples/<name>`; each takes `--help`.
+The scripts in [`examples/`](examples/) each show one thing, in one folder per area:
 
-`tests/test_examples.py` runs them all. What each shows, and its command, is in
-[Examples](../../docs/guide/examples.md). [`examples/README.md`](examples/README.md) has the real-data commands.
+| Folder        | Shows                                                                                |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `host/`       | the devices this build can open                                                      |
+| `store/`      | puts, hits, pins, errors and a remote tier                                           |
+| `data/`       | building a dataset, reading THE-IR, one sentence's EEG, a MAT file, parity           |
+| `evaluation/` | a frame and batches for a fold; scoring embeddings with their basis                  |
+| `training/`   | a scratch run, swapping a part, cost, weight formats, text targets, obtaining models |
+| `runs/`       | following, awaiting and reading a run; TensorBoard; the dashboard                    |
 
-## Layout
+Run one from `bindings/python` as `uv run python examples/<folder>/<name>.py`; each takes `--help`.
+`tests/package/test_examples.py` runs them all. [`examples/README.md`](examples/README.md) lists what each shows,
+with the real-data commands.
+
+## For contributors
+
+<details>
+<summary><b>Layout</b></summary>
 
 ```text
 src/                         the PyO3 extension `thought_embeddings._native`
-  lib.rs                     module and submodules: store, ingest, ir, zuco
-  store/, ingest/, {ir,zuco,logging}.rs   what each exports
-  convert.rs                 Rust -> Python values
+  lib.rs                     module and submodules: store, ingest, ir, view, verdict, compute, models, text, nn,
+                             weights, train, runs, dash, zuco
+  store/, ingest/, view/, verdict/, compute/, models/, text/, nn/, weights/, train/, runs/, dash/,
+  {ir,zuco,logging,root}.rs  what each exports
+  convert.rs, records.rs     Rust -> Python values
   cancel.rs                  long jobs on a worker thread, stopped by Ctrl-C
   error.rs                   the shape every exception class shares
-python/thought_embeddings/   the package: store/, ingest/, ir/, data/
+python/thought_embeddings/   the package: one folder per module above
   _native/*.pyi              generated stubs, never edited by hand
 python/the/                  `import the`: alias shim + typing shells
-examples/                    the scripts above
+examples/<area>/              the scripts above, one folder per area
+tests/<area>/                pytest, one folder per area: package, runtime, store, data, view,
+                             verdict, models, runs; `conftest.py` beside them holds the shared fixtures
 tests/fixtures/zuco/         a two-file synthetic corpus
 tests/fixtures/zuco-parity/  the independent reader's digests of it
 tools/stub-gen               writes the stubs
 ```
 
-## Stubs
+</details>
+
+<details>
+<summary><b>Stubs</b>: generated, never edited by hand</summary>
 
 Types and docs live once, in the Rust or Python source. The `.pyi` [stubs](../../docs/glossary.md#stub) are
 generated:
@@ -271,11 +216,20 @@ uv run cargo run -p the-stub-gen             # rewrite the stubs after changing 
 uv run cargo run -p the-stub-gen -- --check  # what scripts/check.sh runs: fail if stale
 ```
 
-Rules that tests enforce:
+</details>
 
-- A new native export is re-exported by its subpackage (`tests/test_package.py`).
-- A new module of the package gets a typing shell under `python/the` (`tests/test_alias.py`).
-- A type PyO3 cannot infer goes in the signature as text:
-  `#[pyo3(signature = (key) -> "typing.Literal['hashed', 'stamped']")]`.
-- Docstrings are Google style. Every `>>>` example runs against the fixture corpus (`tests/test_docstrings.py`),
+<details>
+<summary><b>Rules that tests enforce</b></summary>
+
+- A new native export is re-exported by its subpackage (`tests/package/test_package.py`).
+- A new module of the package gets a typing shell under `python/the` (`tests/package/test_alias.py`).
+- A closed set of names is a Rust enum with `#[derive(Closed)]`, listed once in `choices!` (`src/choice.rs`) and
+  exported as its module's alias (`const Policy: Alias<Policy>`). A call takes or returns `Choice<Policy>`, and the
+  stubs say `type Policy = Literal[...]` once and `policy: Policy` everywhere (`tests/package/test_package.py` checks
+  `CHOICES`). A defaulted argument keeps its default in the stubs by naming the alias as text: `policy: "Policy" =
+  "all"`, or `"ir.EventKind"` for another module's.
+- Any other type PyO3 cannot infer goes in the signature as text: `-> "list[tuple[int, int]]"`.
+- Docstrings are Google style. Every `>>>` example runs against the fixture corpus (`tests/package/test_docstrings.py`),
   except the few marked `# doctest: +SKIP` that need real data or the network.
+
+</details>

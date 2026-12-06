@@ -1,26 +1,78 @@
-//! The engine calls: `fetch`, `verify` and `build`, each run on a worker thread so Ctrl-C cancels it, and `probe`.
+//! The engine calls: `fetch`, `verify` and `build`, each run on a worker thread so Ctrl-C cancels it, the bodies and
+//! records their `start_` forms share, and `probe`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
-use the::ingest::Options;
-use the::store::{Cancel, Key};
+use the::ingest::{Adapter, BuildSummary, FetchSummary, Options};
+use the::store::{Cancel, Key, Store};
 
 use super::adapter;
 use super::error::to_py_ingest;
 use super::index::{source_record, source_record_at};
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel};
 use crate::convert::to_python;
 use crate::ir::dataset_record_at;
 use crate::store::{PyStore, to_py};
+use crate::task::{Deliver, json, run_body};
+use crate::view::{Typed, record_hint};
 
-/// Engine options for one call: `jobs` units and `downloads` files at once, cancelled through `cancel`.
+record_hint!(FetchHint, "thought_embeddings.ingest.source", "FetchRecord");
+record_hint!(VerifyHint, "thought_embeddings.ingest.source", "VerifyRecord");
+record_hint!(BuildHint, "thought_embeddings.ingest.build", "BuildRecord");
+record_hint!(ProbeHint, "thought_embeddings.ingest.schema", "Probe");
+
+/// Engine options for one call: `jobs` units and `downloads` files at once, listing again when `refresh`, cancelled
+/// through `cancel`.
 ///
 /// `None` means the engine's default, and `Some(0)` counts as one. The options hold a clone of `cancel`, the token
-/// [`run_cancellable`] fires on Ctrl-C.
-fn options(jobs: Option<usize>, downloads: Option<usize>, cancel: &Cancel) -> Options {
-  Options::new(cancel.clone()).with_jobs(jobs).with_downloads(downloads)
+/// the call's Ctrl-C or its caller's `Cancel` fires.
+pub(super) fn options(jobs: Option<usize>, downloads: Option<usize>, refresh: bool, cancel: &Cancel) -> Options {
+  Options::new(cancel.clone())
+    .with_jobs(jobs)
+    .with_downloads(downloads)
+    .with_refresh(refresh)
+}
+
+/// The record `ingest.fetch` returns for `summary`.
+pub(crate) fn fetch_record(summary: &FetchSummary) -> serde_json::Value {
+  serde_json::json!({
+    "root": summary.root,
+    "downloaded": summary.downloaded,
+    "transferred": summary.transferred,
+    "seconds": summary.elapsed.as_secs_f64(),
+    "files": summary.files.iter().map(|f| serde_json::json!({
+      "path": f.path, "bytes": f.bytes, "outcome": f.outcome.name(),
+    })).collect::<Vec<_>>(),
+    "leftovers": summary.leftovers,
+  })
+}
+
+/// What a fetch reads: the store, the dataset's adapter and its source folder.
+pub(super) struct Fetching {
+  /// The store whose fingerprint cache records each download.
+  pub(super) store: Store,
+  /// The dataset's adapter.
+  pub(super) adapter: &'static dyn Adapter,
+  /// Where the files go.
+  pub(super) root: PathBuf,
+}
+
+/// Looks up what `fetch` and `start_fetch` read, on the calling thread.
+///
+/// # Errors
+///
+/// `IngestError` for an unknown dataset, or when no default source folder can be named.
+pub(super) fn fetching(store: &PyStore, dataset: &str, source: Option<PathBuf>) -> PyResult<Fetching> {
+  let adapter = adapter(dataset)?;
+  let root = crate::or_default(source, || the::ingest::source_dir(dataset)).map_err(to_py_ingest)?;
+
+  Ok(Fetching {
+    store: store.inner.clone(),
+    adapter,
+    root,
+  })
 }
 
 /// Downloads a dataset's published files into its source folder.
@@ -35,6 +87,8 @@ fn options(jobs: Option<usize>, downloads: Option<usize>, cancel: &Cancel) -> Op
 ///     source: Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`, else under `res/data` in the
 ///         thought-embeddings workspace.
 ///     downloads: Downloads at once (at most 6, which is the default); 0 counts as 1.
+///     refresh: List the dataset's remote again even when the pinned source index covers every file.
+///     cancel: Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes received from the
@@ -51,37 +105,29 @@ fn options(jobs: Option<usize>, downloads: Option<usize>, cancel: &Cancel) -> Op
 ///     >>> fetch(store, 'zuco1')['files'][0]['outcome']
 ///     'present'
 #[pyfunction]
-#[pyo3(signature = (store, dataset = "zuco1", source = None, downloads = None) -> "dict[str, object]")]
-pub(crate) fn fetch(
-  py: Python<'_>,
+#[pyo3(signature = (
+  store, dataset = "zuco1", source = None, downloads = None, *, refresh = false, cancel = None
+))]
+pub(crate) fn fetch<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   source: Option<PathBuf>,
   downloads: Option<usize>,
-) -> PyResult<Py<PyAny>> {
-  let adapter = adapter(dataset)?;
-  let root = crate::or_default(source, || the::ingest::source_dir(dataset)).map_err(to_py_ingest)?;
+  refresh: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Typed<'py, FetchHint>> {
+  let Fetching { store, adapter, root } = fetching(store.get(), dataset, source)?;
+  let cancel = job_cancel(cancel.map(Bound::get));
 
-  let store = store.get().inner.clone();
-  let cancel = Cancel::new();
-  let options = options(None, downloads, &cancel);
+  let record = run_body(py, "fetch", &cancel, move |cancel| {
+    let summary =
+      the::ingest::fetch(&store, adapter, &root, &options(None, downloads, refresh, cancel)).map_err(to_py_ingest)?;
 
-  let summary = run_cancellable(py, "fetch", &cancel, to_py_ingest, move || {
-    the::ingest::fetch(&store, adapter, &root, &options)
+    Ok(json(fetch_record(&summary)))
   })?;
 
-  let record = serde_json::json!({
-    "root": summary.root,
-    "downloaded": summary.downloaded,
-    "transferred": summary.transferred,
-    "seconds": summary.elapsed.as_secs_f64(),
-    "files": summary.files.iter().map(|f| serde_json::json!({
-      "path": f.path, "bytes": f.bytes, "outcome": f.outcome.name(),
-    })).collect::<Vec<_>>(),
-    "leftovers": summary.leftovers,
-  });
-
-  Ok(to_python(py, &record)?.unbind())
+  Ok(Typed::new(record.into_bound(py)))
 }
 
 /// Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`).
@@ -97,6 +143,7 @@ pub(crate) fn fetch(
 ///         `res/parity` in the thought-embeddings workspace.
 ///     jobs: Units digested at once (default: the available cores, fewer on a small-memory machine); 0 counts as 1.
 ///     allow_missing: Accept a folder without a reference for some units (the dataset then stays unverified).
+///     cancel: Stops the check when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with no reference)
@@ -121,23 +168,42 @@ pub(crate) fn fetch(
   jobs = None,
   *,
   allow_missing = false,
-) -> "dict[str, object]")]
-pub(crate) fn verify(
-  py: Python<'_>,
+  cancel = None,
+))]
+pub(crate) fn verify<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   references: Option<PathBuf>,
   jobs: Option<usize>,
   allow_missing: bool,
-) -> PyResult<Py<PyAny>> {
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Typed<'py, VerifyHint>> {
+  let body = verifying(store.get(), dataset, references, jobs, allow_missing)?;
+
+  Ok(Typed::new(
+    run_body(py, "verify", &job_cancel(cancel.map(Bound::get)), body)?.into_bound(py),
+  ))
+}
+
+/// The body of `verify` and `start_verify`, its inputs looked up on the calling thread.
+///
+/// # Errors
+///
+/// `IngestError` for an unknown dataset, or when no default reference folder can be named.
+pub(super) fn verifying(
+  store: &PyStore,
+  dataset: &str,
+  references: Option<PathBuf>,
+  jobs: Option<usize>,
+  allow_missing: bool,
+) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static> {
   let adapter = adapter(dataset)?;
   let references = crate::or_default(references, || the::ingest::default_parity(dataset)).map_err(to_py_ingest)?;
+  let store = store.inner.clone();
 
-  let store = store.get().inner.clone();
-  let cancel = Cancel::new();
-  let options = options(jobs, None, &cancel);
-
-  let record = run_cancellable(py, "verify", &cancel, std::convert::identity, move || {
+  Ok(move |cancel: &Cancel| -> PyResult<Deliver> {
+    let options = options(jobs, None, false, cancel);
     let summary = the::ingest::verify(&store, adapter, &references, &options).map_err(to_py_ingest)?;
 
     // The engine's one rule, shared with the command line. The comparisons are already recorded and pinned.
@@ -149,17 +215,15 @@ pub(crate) fn verify(
     // interrupt no longer stops this: the index is pinned, so the job ends as finished and the caller is told so.
     let source_index = source_record(&store, summary.source_key, &summary.source, &Cancel::new())?;
 
-    Ok(serde_json::json!({
+    Ok(json(serde_json::json!({
       "source": summary.source_key.to_hex(),
       "verified": summary.source.verified,
       "checked": summary.checked(),
       "failed": summary.failed(),
       "missing": summary.missing(),
       "source_index": source_index,
-    }))
-  })?;
-
-  Ok(to_python(py, &record)?.unbind())
+    })))
+  })
 }
 
 /// Dumps any MAT v5 file's schema: every path pattern with its classes, storage types, dims and counts.
@@ -181,8 +245,7 @@ pub(crate) fn verify(
 ///     >>> schema['variables'][0]['name']
 ///     'sentenceData'
 #[pyfunction]
-#[pyo3(signature = (path) -> "dict[str, object]")]
-pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
+pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, ProbeHint>> {
   // Serialising needs no interpreter either, so it stays in the released section with the parse.
   let record = py.detach(move || {
     let probe = the::ingest::probe(path).map_err(to_py_ingest)?;
@@ -190,7 +253,7 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
     serde_json::to_value(&probe).map_err(to_py)
   })?;
 
-  Ok(to_python(py, &record)?.unbind())
+  Ok(Typed::new(to_python(py, &record)?))
 }
 
 /// Builds a dataset into the store, once.
@@ -210,8 +273,10 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
 ///     jobs: Units run at once (default: the available cores, fewer on a small-memory machine); 0 counts as 1.
 ///     fetch: Download whatever the source folder lacks first, as `fetch` does.
 ///     downloads: With `fetch`, downloads at once (at most 6, which is the default); 0 counts as 1.
+///     refresh: With `fetch`, list the dataset's remote again even when the pinned source index covers every file.
 ///     dataset_index: Also return the dataset index this build pinned, each recording located in the store.
 ///     source_index: Also return the source index this build pinned, each unit's native artifact located.
+///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     What the build did: `dataset`, `key` (the dataset index), `source` (the source index), `parsed` and
@@ -233,6 +298,7 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
 ///     True
 #[expect(
   clippy::too_many_arguments,
+  clippy::fn_params_excessive_bools,
   reason = "each is one argument of the Python call, besides the interpreter"
 )]
 #[pyfunction]
@@ -244,20 +310,72 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
   fetch = false,
   *,
   downloads = None,
+  refresh = false,
   dataset_index = false,
   source_index = false,
-) -> "dict[str, object]")]
-pub(crate) fn build(
-  py: Python<'_>,
+  cancel = None,
+))]
+pub(crate) fn build<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   source: Option<PathBuf>,
   jobs: Option<usize>,
   fetch: bool,
   downloads: Option<usize>,
+  refresh: bool,
   dataset_index: bool,
   source_index: bool,
-) -> PyResult<Py<PyAny>> {
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Typed<'py, BuildHint>> {
+  let building = building(store.get(), dataset, source, fetch)?;
+  let asked = Asked {
+    jobs,
+    downloads,
+    refresh,
+    dataset_index,
+    source_index,
+  };
+
+  let record = run_body(py, "build", &job_cancel(cancel.map(Bound::get)), move |cancel| {
+    building.blocking(&asked, cancel)
+  })?;
+
+  Ok(Typed::new(record.into_bound(py)))
+}
+
+/// The options a build call was given beside its dataset and source.
+pub(super) struct Asked {
+  /// Units at once.
+  pub(super) jobs: Option<usize>,
+  /// Downloads at once, for a build that fetches.
+  pub(super) downloads: Option<usize>,
+  /// List the remote again, for a build that fetches.
+  pub(super) refresh: bool,
+  /// Return the dataset index too.
+  pub(super) dataset_index: bool,
+  /// Return the source index too.
+  pub(super) source_index: bool,
+}
+
+/// What a build reads: the store, the dataset's adapter, its source folder, and whether it fetches first.
+pub(super) struct Building {
+  /// The store to build into.
+  pub(super) store: Store,
+  /// The dataset's adapter.
+  pub(super) adapter: &'static dyn Adapter,
+  /// The dataset's folder.
+  pub(super) source: PathBuf,
+  /// Whether the build downloads what the folder lacks first.
+  pub(super) fetch: bool,
+}
+
+/// Looks up what `build` and `start_build` read, on the calling thread.
+///
+/// # Errors
+///
+/// `IngestError` for an unknown dataset, or when no default source folder can be named.
+pub(super) fn building(store: &PyStore, dataset: &str, source: Option<PathBuf>, fetch: bool) -> PyResult<Building> {
   let adapter = adapter(dataset)?;
 
   // With `fetch` the folder may not exist yet, so it is named, not looked for.
@@ -270,59 +388,86 @@ pub(crate) fn build(
   })
   .map_err(to_py_ingest)?;
 
-  let store = store.get().inner.clone();
-  let cancel = Cancel::new();
-  let options = options(jobs, downloads, &cancel);
+  Ok(Building {
+    store: store.inner.clone(),
+    adapter,
+    source,
+    fetch,
+  })
+}
 
-  let record = run_cancellable(py, "build", &cancel, std::convert::identity, move || {
-    if fetch {
-      the::ingest::fetch(&store, adapter, &source, &options).map_err(to_py_ingest)?;
-    }
+impl Building {
+  /// The build on this thread: with `fetch`, each unit built as its files land; the record `build` returns.
+  ///
+  /// # Errors
+  ///
+  /// The engine's error, as `build` raises it.
+  pub(super) fn blocking(&self, asked: &Asked, cancel: &Cancel) -> PyResult<Deliver> {
+    let options = options(asked.jobs, asked.downloads, asked.refresh, cancel);
 
-    let summary = the::ingest::build(&store, adapter, &source, &options).map_err(to_py_ingest)?;
-    let unmet = the::data::registry::unmet(&summary.dataset, summary.capabilities()).map_err(to_py_ingest)?;
+    let summary = if self.fetch {
+      the::ingest::fetch_and_build_blocking(&self.store, self.adapter, &self.source, &options)
+        .map_err(to_py_ingest)?
+        .1
+    } else {
+      the::ingest::build(&self.store, self.adapter, &self.source, &options).map_err(to_py_ingest)?
+    };
 
-    let mut record = serde_json::json!({
-      "dataset": summary.dataset,
-      "key": summary.key.to_hex(),
-      "source": summary.source_key.to_hex(),
-      "parsed": summary.parsed(),
-      "lowered": summary.lowered(),
-      "raced": summary.raced(),
-      "nothing_done": summary.nothing_done(),
-      "capabilities": summary.capabilities(),
-      "unmet": unmet,
-    });
+    Ok(json(build_record(&summary, asked.dataset_index, asked.source_index)?))
+  }
+}
 
-    // The indexes this run just published: handing them back spares the caller a read through the pins and a second
-    // decode of each index. Every directory comes from the build's own summary, which holds where the store put each
-    // artifact, so nothing is looked up or checked a second time.
-    if dataset_index {
-      let recordings: HashMap<Key, &Path> = summary
-        .units
-        .iter()
-        .map(|unit| (unit.recording, unit.recording_dir.as_path()))
-        .collect();
+/// The record `ingest.build` returns for `summary`, with the dataset and source indexes when asked.
+///
+/// # Errors
+///
+/// `IngestError` if the registry cannot be read or a native artifact the build published has no directory; `IrError`
+/// if a recording it published has none.
+pub(crate) fn build_record(
+  summary: &BuildSummary,
+  dataset_index: bool,
+  source_index: bool,
+) -> PyResult<serde_json::Value> {
+  let unmet = the::data::registry::unmet(&summary.dataset, summary.capabilities()).map_err(to_py_ingest)?;
 
-      record["dataset_index"] = dataset_record_at(summary.key, &summary.index, &summary.dir, |entry| {
-        recordings.get(&entry.key).map(|dir| dir.to_path_buf())
-      })?;
-    }
+  let mut record = serde_json::json!({
+    "dataset": summary.dataset,
+    "key": summary.key.to_hex(),
+    "source": summary.source_key.to_hex(),
+    "parsed": summary.parsed(),
+    "lowered": summary.lowered(),
+    "raced": summary.raced(),
+    "nothing_done": summary.nothing_done(),
+    "capabilities": summary.capabilities(),
+    "unmet": unmet,
+  });
 
-    if source_index {
-      let natives: HashMap<&str, &Path> = summary
-        .units
-        .iter()
-        .filter_map(|unit| Some((unit.name.as_str(), unit.native_dir.as_deref()?)))
-        .collect();
+  // The indexes this run just published: handing them back spares the caller a read through the pins and a second
+  // decode of each index. Every directory comes from the build's own summary, which holds where the store put each
+  // artifact, so nothing is looked up or checked a second time.
+  if dataset_index {
+    let recordings: HashMap<Key, &Path> = summary
+      .units
+      .iter()
+      .map(|unit| (unit.recording, unit.recording_dir.as_path()))
+      .collect();
 
-      record["source_index"] = source_record_at(summary.source_key, &summary.source, |unit| {
-        natives.get(unit.name.as_str()).map(|dir| dir.to_path_buf())
-      })?;
-    }
+    record["dataset_index"] = dataset_record_at(summary.key, &summary.index, &summary.dir, |entry| {
+      recordings.get(&entry.key).map(|dir| dir.to_path_buf())
+    })?;
+  }
 
-    Ok(record)
-  })?;
+  if source_index {
+    let natives: HashMap<&str, &Path> = summary
+      .units
+      .iter()
+      .filter_map(|unit| Some((unit.name.as_str(), unit.native_dir.as_deref()?)))
+      .collect();
 
-  Ok(to_python(py, &record)?.unbind())
+    record["source_index"] = source_record_at(summary.source_key, &summary.source, |unit| {
+      natives.get(unit.name.as_str()).map(|dir| dir.to_path_buf())
+    })?;
+  }
+
+  Ok(record)
 }

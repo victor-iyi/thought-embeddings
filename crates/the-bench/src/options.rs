@@ -28,6 +28,7 @@ usage: cargo bench -p the-bench [--bench <suite>] -- [options] [filter ...]
   --no-save      measure and print, record nothing
   --json         print the report as JSON instead of a table
   --corpus <id>  let the corpus suite build this dataset (may be repeated)
+  --hash-beside-parse  build the corpus with a source hashed beside a parse that reads by address
   --help         print this text";
 
 /// How one run of a suite behaves. Saved in the report, so a report says how it was measured.
@@ -47,6 +48,9 @@ pub struct Options {
   pub json: bool,
   /// The datasets the corpus suite may build from their real source folders.
   pub corpus: Vec<String>,
+  /// Build the corpus with the engine's `hash_beside_parse` option on.
+  #[serde(default)]
+  pub hash_beside_parse: bool,
   /// Set in the child of a process benchmark: the one benchmark this process runs.
   #[serde(skip)]
   pub child: Option<String>,
@@ -56,6 +60,10 @@ pub struct Options {
   /// `--help` was given: print [`USAGE`] and measure nothing.
   #[serde(skip)]
   pub help: bool,
+  /// A filter must be a benchmark's whole name, not a part of it: what a test that runs one row sets, so the rows
+  /// whose names hold that name do not run too.
+  #[serde(skip)]
+  pub exact: bool,
 }
 
 impl Options {
@@ -95,6 +103,7 @@ impl Options {
         "--json" => options.json = true,
         "--help" | "-h" => options.help = true,
         "--corpus" => options.corpus.push(value_of("--corpus", args.next())?),
+        "--hash-beside-parse" => options.hash_beside_parse = true,
         "--child" => options.child = Some(value_of("--child", args.next())?),
         "--child-heap" => options.child_heap = true,
         option if option.starts_with('-') => return Err(BenchError::Usage(format!("unknown option {option:?}"))),
@@ -125,7 +134,14 @@ impl Options {
   /// Whether the filters let the benchmark `name` run.
   #[must_use]
   pub fn matches(&self, name: &str) -> bool {
-    self.filters.is_empty() || self.filters.iter().any(|filter| name.contains(filter.as_str()))
+    self.filters.is_empty()
+      || self.filters.iter().any(|filter| {
+        if self.exact {
+          name == filter
+        } else {
+          name.contains(filter.as_str())
+        }
+      })
   }
 
   /// The arguments that make this executable run only the process benchmark `name`, in the same mode as this run:
@@ -140,6 +156,10 @@ impl Options {
 
     for id in &self.corpus {
       args.extend(["--corpus".to_owned(), id.clone()]);
+    }
+
+    if self.hash_beside_parse {
+      args.push("--hash-beside-parse".to_owned());
     }
 
     args
@@ -221,7 +241,7 @@ mod tests {
   #[test]
   fn an_unknown_option_or_a_missing_value_is_a_usage_error_that_shows_the_usage() {
     for words in [&["--nope"][..], &["--corpus"], &["--bench", "--child"]] {
-      let error = parse(words).err().map(|error| error.to_string()).unwrap_or_default();
+      let error = parse(words).err().map_or_default(|error| error.to_string());
 
       assert!(error.contains("usage: cargo bench"), "{words:?}: {error}");
     }

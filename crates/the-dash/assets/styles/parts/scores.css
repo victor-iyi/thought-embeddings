@@ -1,0 +1,465 @@
+/* Parts: the score bar (full and compact) and the curve panels. */
+
+/* ---------------------------------------------------------------- score bar */
+
+.scorebar {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  container-type: inline-size;
+}
+
+.scorebar .sb-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.scorebar .sb-head .sb-name {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+/* Narrow bars stack the read-out under the track; a wide bar sets it beside the track. */
+.scorebar .sb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  align-items: center;
+}
+
+@container (min-width: 560px) {
+  .scorebar .sb-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .scorebar .sb-read {
+    justify-items: end;
+  }
+
+  .scorebar .sb-line {
+    justify-content: flex-end;
+  }
+}
+
+/* The track with its labels: the range's ends beside the axis, chance above it, the strongest floor below. */
+.scorebar .sb-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.scorebar .sb-end {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.scorebar .sb-inner {
+  display: grid;
+  grid-template-rows: 16px 30px 16px;
+  min-width: 0;
+}
+
+.scorebar .sb-labels {
+  position: relative;
+  min-width: 0;
+}
+
+/* Placed at its value and slid back by the same fraction, so a label stays inside the track at any width. */
+.scorebar .sb-label {
+  position: absolute;
+  top: 0;
+  left: var(--at);
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(calc(-1 * var(--at)));
+}
+
+.scorebar .sb-label.chance {
+  color: var(--role-chance);
+  font-weight: var(--weight-strong);
+}
+
+.scorebar .sb-label.floor {
+  color: var(--role-floor);
+}
+
+.scorebar svg.sb-track {
+  display: block;
+  width: 100%;
+  height: 30px;
+  overflow: visible;
+}
+
+.scorebar .sb-read {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.scorebar .sb-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+}
+
+.scorebar .sb-value {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.01em;
+}
+
+.scorebar .sb-ci,
+.scorebar .sb-count,
+.scorebar .sb-floors {
+  color: var(--text-muted);
+}
+
+.scorebar .sb-margin {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.scorebar .sb-margin .icon {
+  width: 11px;
+  height: 11px;
+  color: var(--role-model);
+}
+
+.scorebar .sb-margin[data-cleared='false'] .icon {
+  color: var(--role-caution);
+}
+
+.scorebar .sb-margin[data-cleared='false'] {
+  text-decoration: underline dotted var(--role-caution);
+  text-underline-offset: 3px;
+}
+
+.scorebar .sb-basis {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.scorebar .sb-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* A badge in a full bar may carry Verdict's whole warning: it wraps rather than widen the page. */
+.scorebar .sb-badges .badge {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.scorebar .sb-badges:empty {
+  display: none;
+}
+
+.scorebar .sb-tip {
+  position: absolute;
+  z-index: 3;
+  max-width: 300px;
+  padding: 6px 9px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
+
+.scorebar .sb-tip[hidden] {
+  display: none;
+}
+
+/* Marks of the track, shared by the full and the compact bar. */
+.mark-axis {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.mark-axis-label {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.mark-chance {
+  stroke: var(--role-chance);
+  stroke-width: 1.5;
+}
+
+.mark-chance-label {
+  fill: var(--role-chance);
+  font-size: 10px;
+  font-weight: var(--weight-strong);
+}
+
+.mark-floor-band {
+  fill: url(#the-hatch-floor);
+  stroke: var(--role-floor);
+  stroke-width: 0.75;
+  stroke-opacity: 0.6;
+}
+
+.mark-floor {
+  stroke: var(--role-floor);
+  stroke-width: 2;
+}
+
+.mark-floor-hit {
+  fill: transparent;
+  cursor: help;
+}
+
+.mark-floor-label {
+  fill: var(--role-floor);
+  font-size: 10px;
+}
+
+g[data-tip]:focus-visible {
+  outline: none;
+}
+
+g[data-tip]:focus-visible .mark-floor,
+g[data-tip]:hover .mark-floor {
+  stroke-width: 3.5;
+}
+
+.hatch-floor line {
+  stroke: var(--role-floor);
+  stroke-width: 1;
+  stroke-opacity: 0.55;
+}
+
+.hatch-mixed line {
+  stroke: var(--role-model);
+  stroke-width: 1.4;
+}
+
+.mark-whisker {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.mark-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.role-model .mark-whisker,
+.role-validation .mark-whisker {
+  stroke: var(--role-model);
+}
+
+.role-model .mark-dot,
+.role-validation .mark-dot {
+  fill: var(--role-model);
+}
+
+.role-held-out .mark-whisker {
+  stroke: var(--role-held-out);
+}
+
+.role-held-out .mark-dot {
+  fill: var(--surface);
+  stroke: var(--role-held-out);
+  stroke-width: 2.5;
+}
+
+/* The compact bar wraps its words under the track when its row is short of room, rather than spill past it. */
+.compact-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.compact-bar > span {
+  white-space: nowrap;
+}
+
+.compact-bar > svg {
+  display: block;
+  width: 88px;
+  height: 18px;
+  flex: none;
+  overflow: visible;
+}
+
+.compact-bar .cb-value {
+  min-width: 3.4em;
+  font-weight: var(--weight-strong);
+  text-align: right;
+}
+
+.compact-bar .cb-mark {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* In a table a compact bar takes two lines: the track and the value, then the verdict and the chip. */
+table.data .compact-bar {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 0 var(--space-2);
+  justify-items: start;
+}
+
+table.data .compact-bar .cb-mark {
+  justify-self: end;
+}
+
+table.data .compact-bar .cb-value {
+  min-width: 0;
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------- curves */
+
+.curve {
+  min-width: 0;
+}
+
+.curve > header h3 {
+  color: var(--text);
+  font-size: var(--text-md);
+  text-transform: none;
+  letter-spacing: -0.01em;
+}
+
+.curve > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.curve .cv-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.curve .cv-controls input[type='range'] {
+  width: 90px;
+  accent-color: var(--role-model);
+}
+
+.curve .cv-plot {
+  position: relative;
+  min-height: 180px;
+}
+
+.curve .cv-plot:focus-visible {
+  outline-offset: 4px;
+}
+
+.curve .cv-legend {
+  display: flex;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+}
+
+.curve .cv-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.curve .cv-legend button:hover {
+  border-color: var(--rule);
+}
+
+.curve .cv-legend button[aria-pressed='false'] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.curve .cv-legend svg {
+  width: 28px;
+  height: 12px;
+  overflow: visible;
+}
+
+.curve .cv-legend .cv-value {
+  min-width: 4.5em;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* The switch for work done again later, and its swatch: a faint dashed ghost with a hollow point. */
+.curve .cv-legend button[hidden] {
+  display: none;
+}
+
+.curve .cv-legend .ghost-swatch {
+  color: var(--text-muted);
+}
+
+/* What a ghost point is, named with its source, beside the pointer. */
+.curve .cv-tip {
+  position: absolute;
+  z-index: 3;
+  max-width: 320px;
+  padding: 6px 9px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
+
+.curve .cv-tip[hidden] {
+  display: none;
+}
+
+.curve .cv-refs {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.uplot,
+.uplot * {
+  font-family: var(--font);
+}
+
+.uplot .u-select {
+  background: var(--tint-evaluation);
+}
+
+.uplot .u-cursor-x,
+.uplot .u-cursor-y {
+  border-color: var(--rule-strong);
+}
+

@@ -3,20 +3,19 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pyo3::exceptions::{PyKeyError, PyValueError};
+use pyo3::exceptions::{PyKeyError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use the::store::Cancel;
-use the::verdict::{ReadingColumns, Readings};
+use the::verdict::{ReadingColumns, Readings, UnitReadings};
 use the::view::{NO_ROLE, Role};
 
 use super::to_py_verdict;
 use crate::arrays::ints;
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
+use crate::convert::quoted;
 use crate::convert::repr;
+use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, PyFrame, PyView, array};
-
-/// The roles by code, as `Frame.role` names them.
-const ROLE_NAMES: [&str; 4] = ["train", "validation", "test", "calibration"];
 
 /// What each reading's frame row is and what role its fold gives it: what a frame's readings remember.
 #[derive(PartialEq)]
@@ -48,6 +47,38 @@ pub(crate) struct PyReadings {
   pub(super) frame: Option<Arc<FrameRows>>,
 }
 
+/// Each reading's role code, [`NO_ROLE`] for none: the codes `Frame.role` and `view.ROLES` use.
+fn role_codes(roles: &[Option<Role>]) -> Vec<u8> {
+  roles
+    .iter()
+    .map(|role| role.map_or(NO_ROLE, |role: Role| role as u8))
+    .collect()
+}
+
+impl PyReadings {
+  /// Readings of a frame as `Readings.from_frame` makes them: the readings with each one's epoch row and fold role.
+  fn from_made(made: the::verdict::FrameReadings) -> Self {
+    Self {
+      inner: Arc::new(made.readings),
+      frame: Some(Arc::new(FrameRows {
+        roles: role_codes(&made.roles),
+        rows: made.rows,
+      })),
+    }
+  }
+
+  /// Readings that keep their unit rows and fold roles, as `Readings.from_frame` makes them.
+  pub(crate) fn from_units(held: UnitReadings) -> Self {
+    Self {
+      inner: Arc::new(held.readings),
+      frame: Some(Arc::new(FrameRows {
+        rows: held.units,
+        roles: role_codes(&held.roles),
+      })),
+    }
+  }
+}
+
 /// Sorted distinct names and each value's position among them.
 fn intern(values: Vec<String>) -> (Vec<String>, Vec<u32>) {
   let names: Vec<String> = values.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
@@ -65,9 +96,22 @@ fn intern(values: Vec<String>) -> (Vec<String>, Vec<u32>) {
   (names, codes)
 }
 
+/// The code [`Readings::with_positions`] stores for `position`: the position itself, or `u32::MAX` (unknown) for a
+/// negative one; a position of `u32::MAX` or more is an `OverflowError`, since that value means unknown.
+fn position_code(position: i64) -> PyResult<u32> {
+  if position < 0 {
+    return Ok(u32::MAX);
+  }
+
+  u32::try_from(position)
+    .ok()
+    .filter(|&code| code != u32::MAX)
+    .ok_or_else(|| PyOverflowError::new_err(format!("positions: {position} does not fit")))
+}
+
 /// Readings from columns, or a `ValueError` saying which column is wrong.
 fn build(columns: ReadingColumns) -> PyResult<Readings> {
-  Readings::new(columns).map_err(|error| PyValueError::new_err(error.to_string()))
+  Readings::new(columns).map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))
 }
 
 #[pymethods]
@@ -194,6 +238,10 @@ impl PyReadings {
   /// Args:
   ///     view: The view the frame was made from.
   ///     frame: The frame, usually inside one fold.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     The readings, each with its epoch row and fold role.
   ///
   /// Raises:
   ///     VerdictError: The frame was made from another dataset.
@@ -205,24 +253,92 @@ impl PyReadings {
   ///     >>> len(readings) == len(readings.rows)
   ///     True
   #[staticmethod]
-  fn from_frame(py: Python<'_>, view: &PyView, frame: &PyFrame) -> PyResult<Self> {
+  #[pyo3(signature = (view, frame, *, cancel = None))]
+  fn from_frame(
+    py: Python<'_>,
+    view: &PyView,
+    frame: &PyFrame,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<Self> {
     let (view, frame) = (Arc::clone(&view.inner), Arc::clone(&frame.inner));
-    let cancel = Cancel::new();
+    let cancel = job_cancel(cancel.map(Bound::get));
     let token = cancel.clone();
 
     let made = run_cancellable(py, "readings", &cancel, to_py_verdict, move || {
       Readings::from_frame(&view, &frame, &token)
     })?;
 
-    let roles = made
-      .roles
-      .iter()
-      .map(|role| role.map_or(NO_ROLE, |role: Role| role as u8))
-      .collect();
+    Ok(Self::from_made(made))
+  }
+
+  /// Starts `from_frame` and returns its `Task` at once: the readings are built on a Task thread.
+  ///
+  /// It takes `from_frame`'s arguments and its result is `from_frame`'s, from the running loop.
+  ///
+  /// Args:
+  ///     view: The view the frame was made from.
+  ///     frame: The frame, usually inside one fold.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Readings` `from_frame` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[staticmethod]
+  #[pyo3(signature = (view, frame, *, cancel = None))]
+  fn start_from_frame(
+    py: Python<'_>,
+    view: &PyView,
+    frame: &PyFrame,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let (view, frame) = (Arc::clone(&view.inner), Arc::clone(&frame.inner));
+
+    start_thread(py, "readings", job_cancel(cancel.map(Bound::get)), move |cancel| {
+      let made = Readings::from_frame(&view, &frame, cancel).map_err(to_py_verdict)?;
+
+      Ok(Box::new(move |py| Ok(Py::new(py, Self::from_made(made))?.into_any())))
+    })
+  }
+
+  /// These readings with each one's presentation position in its recording, the whole column in one call.
+  ///
+  /// Two readings share a presentation place when they share a task and a position: subjects who saw the stimuli in
+  /// one order meet each stimulus at one place. A reader gallery's basis then says whether its number is
+  /// stimulus-and-position-locked (`Basis.presentation`), and the `'position'` floor ranks by place alone.
+  ///
+  /// Args:
+  ///     positions: Each reading's position, counted from 0; a negative value for unknown.
+  ///
+  /// Returns:
+  ///     New readings with the positions; these readings are unchanged, and a frame's rows and roles are kept.
+  ///
+  /// Raises:
+  ///     ValueError: `positions` does not hold one entry per reading, or is not one-dimensional.
+  ///     OverflowError: A position does not fit 32 bits.
+  ///     TypeError: The positions are not integers.
+  ///
+  /// Example:
+  ///     >>> readings = verdict.Readings.from_names(
+  ///     ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[4, 6, 4, 6]
+  ///     ... ).with_positions([0, 1, 0, -1])
+  ///     >>> len(readings)
+  ///     4
+  #[pyo3(signature = (positions: "numpy.typing.ArrayLike"))]
+  fn with_positions(&self, py: Python<'_>, positions: &Bound<'_, PyAny>) -> PyResult<Self> {
+    let positions = ints::<i64>(py, "positions", positions)?
+      .into_iter()
+      .map(position_code)
+      .collect::<PyResult<Vec<u32>>>()?;
+
+    let readings = Readings::clone(&self.inner)
+      .with_positions(positions)
+      .map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))?;
 
     Ok(Self {
-      inner: Arc::new(made.readings),
-      frame: Some(Arc::new(FrameRows { rows: made.rows, roles })),
+      inner: Arc::new(readings),
+      frame: self.frame.clone(),
     })
   }
 
@@ -326,14 +442,8 @@ impl PyReadings {
   ///
   /// Raises:
   ///     ValueError: Unknown role, or the readings did not come from a frame.
-  #[pyo3(signature = (role: "typing.Literal['train', 'validation', 'test', 'calibration']"))]
-  fn with_role<'py>(&self, py: Python<'py>, role: &str) -> PyResult<NdArray<'py, u32>> {
-    let code = ROLE_NAMES.iter().position(|known| *known == role).ok_or_else(|| {
-      PyValueError::new_err(format!(
-        "unknown role {role:?}; choose one of {}",
-        ROLE_NAMES.join(", ")
-      ))
-    })?;
+  fn with_role<'py>(&self, py: Python<'py>, role: Choice<Role>) -> PyResult<NdArray<'py, u32>> {
+    let code = role.0 as u8;
 
     let frame = self
       .frame
@@ -344,7 +454,7 @@ impl PyReadings {
       .roles
       .iter()
       .enumerate()
-      .filter(|&(_, &held)| usize::from(held) == code)
+      .filter(|&(_, &held)| held == code)
       .filter_map(|(position, _)| u32::try_from(position).ok())
       .collect();
 
@@ -364,7 +474,8 @@ impl PyReadings {
   fn rows_of<'py>(&self, py: Python<'py>, subject: &str) -> PyResult<NdArray<'py, u32>> {
     let index = self.inner.subject_index(subject).ok_or_else(|| {
       PyKeyError::new_err(format!(
-        "no subject {subject:?}; the readings hold {}",
+        "no subject {}; the readings hold {}",
+        quoted(subject),
         self.inner.subjects().join(", ")
       ))
     })?;

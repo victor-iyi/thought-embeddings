@@ -9,8 +9,8 @@
 //! All three hash on every core and write at the same time, and none holds more than one step of bytes. The two
 //! streaming writers share one rule for that, in the `steps` module.
 //!
-//! Files that already exist are hashed here too: [`hash_files`] for files the store owns, [`hash_source`] and
-//! [`hash_rest`] for files it does not.
+//! Files that already exist are hashed here too: [`hash_files`] for files the store owns, [`hash_source`],
+//! [`hash_rest`] and [`Store::hash_and_remember`](crate::Store::hash_and_remember) for files it does not.
 
 mod files;
 mod header_last;
@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-pub(crate) use files::{hash_files, hash_rest, hash_source};
+pub(crate) use files::{copy_hashed, hash_files, hash_rest, hash_source};
 pub(crate) use header_last::HeaderLastHasher;
 use steps::{STEP, Steps};
 

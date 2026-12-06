@@ -1,20 +1,21 @@
 //! What a number must not hide: the model's declared training set, non-finite embeddings, a floor's own fit, folds
-//! averaged across bases, and the intervals a scorecard draws in one pass.
+//! averaged across bases, the intervals a scorecard draws in one pass, a chance a scorer without stimulus content
+//! cannot beat, and a presentation order every subject shared.
 
 mod common;
+#[path = "honesty/presentation.rs"]
+mod presentation;
+#[path = "honesty/strata.rs"]
+mod strata;
 
-use std::error::Error;
-
+use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};
 use the_store::Cancel;
 use the_verdict::{
-  Bootstrap, Cosine, Embeddings, Fit, FitBasis, FloorInputs, FloorSpec, Gallery, GallerySpec, KS, LosoSummary,
-  MetricName, ModelFit, NamedFeatures, Scorecard, ScoringContext, VerdictError, bootstrap_interval, evaluate,
-  floor_ranking, paired_bootstrap_interval, rank, scorecard,
+  Bootstrap, Cosine, EmbeddingSide, Embeddings, Fit, FitBasis, FloorInputs, FloorSpec, Gallery, GallerySpec, KS,
+  LosoSummary, MetricName, ModelFit, NamedFeatures, Scorecard, ScoringContext, VerdictError, bootstrap_interval,
+  evaluate, floor_ranking, paired_bootstrap_interval, rank, scorecard,
 };
-
-/// The result type of these tests.
-type TestResult = Result<(), Box<dyn Error>>;
 
 /// Scores `subject` of `cohort` against everyone on `spec` with the default floors, under `context`.
 fn held_out(
@@ -104,7 +105,7 @@ fn a_non_finite_embedding_is_refused_unless_dropped_and_counted() -> TestResult 
     matches!(
       refused,
       Err(VerdictError::NonFinite {
-        side: "query",
+        side: EmbeddingSide::Query,
         count: 1,
         first: 0
       })
@@ -156,6 +157,7 @@ fn a_features_floor_fitted_on_the_queries_is_refused_and_its_fit_is_recorded() -
     features: vec![NamedFeatures {
       name: "gaze".into(),
       values: &cohort.embeddings,
+      targets: None,
     }],
   };
   let spec = FloorSpec::Features { name: "gaze".into() };

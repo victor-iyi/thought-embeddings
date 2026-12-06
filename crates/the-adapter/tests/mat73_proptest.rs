@@ -3,17 +3,13 @@
 //! A cut file fails with a typed error, never a panic; and a parse through a source that fingerprints what it reads
 //! leaves the fingerprint nothing to read again.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
-mod strategies;
-
 use std::io::Cursor;
 
 use proptest::prelude::*;
-use strategies::value;
 use the_adapter::mat::{Char, DataType, Logical, Numeric, Struct, Value};
 use the_adapter::mat73::testing::{WriteOptions, write_mat73};
 use the_adapter::mat73::{Mat73Error, Mat73File};
+use the_adapter::testing::strategies::value;
 
 /// `value` as a v7.3 file holds it, or `None` if v7.3 cannot hold it.
 ///

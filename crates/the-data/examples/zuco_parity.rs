@@ -101,7 +101,7 @@ fn main() -> Result<ExitCode> {
   );
 
   // 3. Parse the file into an L2 artifact with the corpus's own reader, and digest the artifact.
-  let work = common::scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let dir = work.path().join("l2");
 
   args
@@ -194,7 +194,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
     }
   }
 
-  let Some(corpus) = CORPORA.into_iter().find(|corpus| corpus.dataset == dataset) else {
+  let Some(corpus) = CORPORA.into_iter().find(|corpus| corpus.dataset == dataset.as_str()) else {
     bail!("--dataset must be zuco1 or zuco2, not {dataset:?}");
   };
 

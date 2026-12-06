@@ -1,14 +1,26 @@
-//! Tests of the floors: the length and signature floors equal the reference oracles on a text gallery where every
+//! Tests of the floors: the length and signature floors equal a brute-force match on a text gallery where every
 //! text is a query, and the feature floor standardises on the train split only.
 
 use std::ops::Range;
 
 use the_store::Cancel;
 
+use super::fixture::Cohort;
 use super::sources;
 use super::*;
-use crate::metric::pooled;
+use crate::rank::KS;
+use crate::stats::as_f64;
 use crate::{GallerySpec, ReadingColumns, Readings, ScoreSource};
+
+// The tied-block oracle of the integration tests, written from the ordering law with `std` alone.
+#[path = "../../tests/brute_force/block.rs"]
+#[expect(
+  dead_code,
+  reason = "the floors use the binomial form, the floor block and the signatures only"
+)]
+mod block;
+
+use block::{Block, by_binomials, floor_block, signatures};
 
 /// One reading per text, by one subject, with the given lengths; texts are numbered from 1.
 fn one_reading_per_text(lengths: &[u32]) -> Readings {
@@ -35,66 +47,81 @@ fn every_text(readings: &Readings) -> Gallery {
     .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Pooled top-1, top-5, top-10, MRR and rank percentile of a ranking.
-fn pooled_metrics(ranking: &Ranking) -> [f64; 5] {
-  let hits = |k| pooled(ranking.hits(k).unwrap_or_default());
+/// Compares a floor's ranking of [`every_text`] with the brute force: query `q` against text `c` scores 1 when
+/// `is_match(q, c)`, else 0. When the query's own text matches, nothing ranks ahead and the matched texts tie with
+/// it; otherwise every matched text ranks ahead and the unmatched ones tie with it. Returns the values compared.
+fn assert_brute_force(ranking: &Ranking, texts: usize, is_match: &dyn Fn(usize, usize) -> bool, what: &str) -> usize {
+  let mut compared = 0;
+  let close = |found: f64, want: f64, field: &str, query: usize| {
+    assert!(
+      (found - want).abs() <= 1e-12,
+      "{what}, query {query}, {field}: {found} against {want}"
+    );
+  };
 
-  [
-    hits(1),
-    hits(5),
-    hits(10),
-    pooled(&ranking.reciprocal),
-    pooled(&ranking.rank_percentile),
-  ]
-}
+  assert_eq!(ranking.excluded_no_positive, 0, "{what}");
+  assert_eq!(ranking.scored(), texts, "{what}");
 
-/// Asserts two pooled metric sets agree to 1e-12.
-fn assert_close(actual: [f64; 5], expected: [f64; 5], what: &str) {
-  for (index, (a, e)) in actual.iter().zip(expected).enumerate() {
-    assert!((a - e).abs() < 1e-12, "{what}, metric {index}: {a} against {e}");
+  for query in 0..texts {
+    let matched: Vec<bool> = (0..texts).map(|text| is_match(query, text)).collect();
+    let positives: Vec<bool> = (0..texts).map(|text| text == query).collect();
+    let Some(block) = floor_block(&matched, &positives) else {
+      panic!("{what}: query {query} is its own positive");
+    };
+    let chance = Block {
+      ahead: 0,
+      tied: texts,
+      positives: 1,
+    };
+    let (Some(want), Some(chance)) = (by_binomials(block, &KS), by_binomials(chance, &KS)) else {
+      panic!("{what}: a block of {texts} fits");
+    };
+    let spread = as_f64(texts - 1);
+
+    close(ranking.rank[query], want.rank, "rank", query);
+    close(ranking.reciprocal[query], want.reciprocal, "reciprocal", query);
+    close(
+      ranking.rank_percentile[query],
+      1.0 - (want.rank - 1.0) / spread,
+      "percentile",
+      query,
+    );
+    close(
+      ranking.chance.rank_percentile[query],
+      1.0 - (chance.rank - 1.0) / spread,
+      "chance percentile",
+      query,
+    );
+    compared += 4;
+
+    for (index, cut) in KS.into_iter().enumerate() {
+      close(
+        ranking.hits(cut).map_or(f64::NAN, |hits| hits[query]),
+        want.hits[index],
+        "hit",
+        query,
+      );
+      close(
+        ranking.chance_hits(cut).map_or(f64::NAN, |hits| hits[query]),
+        chance.hits[index],
+        "chance hit",
+        query,
+      );
+      compared += 2;
+    }
   }
+
+  compared
 }
 
 #[test]
-fn the_length_floor_on_a_text_gallery_is_the_reference_length_oracle() -> Result<(), VerdictError> {
-  let readings = one_reading_per_text(&[5, 7, 6, 5, 9, 12, 7, 7, 5, 6, 8, 10, 11, 5, 6]);
+fn the_length_floor_on_a_text_gallery_equals_a_brute_force_length_match() -> Result<(), VerdictError> {
+  let lengths = [5, 7, 6, 5, 9, 12, 7, 7, 5, 6, 8, 10, 11, 5, 6];
+  let readings = one_reading_per_text(&lengths);
   let gallery = every_text(&readings);
+  let mut compared = 0;
 
-  // `length_oracle(lengths, tol=tol)` of the reference: top1, top5, top10, mrr, rank_percentile.
-  let reference = [
-    (
-      0,
-      [
-        0.533_333_333_333_333_3,
-        1.0,
-        1.0,
-        0.716_666_666_666_666_6,
-        0.942_857_142_857_142_8,
-      ],
-    ),
-    (
-      1,
-      [
-        0.200_000_000_000_000_04,
-        0.766_666_666_666_666_7,
-        1.0,
-        0.434_103_174_603_174_6,
-        0.809_523_809_523_809_6,
-      ],
-    ),
-    (
-      2,
-      [
-        0.130_668_590_668_590_66,
-        0.592_231_842_231_842_2,
-        0.948_484_848_484_848_5,
-        0.336_289_464_250_142_4,
-        0.709_523_809_523_809_4,
-      ],
-    ),
-  ];
-
-  for (tol, expected) in reference {
+  for tol in 0..=2 {
     let ranking = floor_ranking(
       &FloorSpec::Length { tol },
       &gallery,
@@ -102,16 +129,19 @@ fn the_length_floor_on_a_text_gallery_is_the_reference_length_oracle() -> Result
       &Fit::None,
       &Cancel::new(),
     )?;
+    let matches = |query: usize, text: usize| lengths[query].abs_diff(lengths[text]) <= tol;
 
-    assert_eq!(ranking.excluded_no_positive, 0);
-    assert_close(pooled_metrics(&ranking), expected, &format!("length +-{tol}"));
+    compared += assert_brute_force(&ranking, lengths.len(), &matches, &format!("length +-{tol}"));
   }
+
+  println!("compared {compared} values");
+  assert!(compared > 0);
 
   Ok(())
 }
 
 #[test]
-fn the_signature_floor_on_a_text_gallery_is_the_reference_signature_oracle() -> Result<(), VerdictError> {
+fn the_signature_floor_on_a_text_gallery_equals_a_brute_force_signature_match() -> Result<(), VerdictError> {
   let table: [[u16; 4]; 8] = [
     [1, 2, 1, 0],
     [2, 1, 1, 0],
@@ -134,18 +164,15 @@ fn the_signature_floor_on_a_text_gallery_is_the_reference_signature_oracle() -> 
     pieces: Some(&pieces),
     features: Vec::new(),
   };
+  let mut compared = 0;
 
-  // `signature_oracle(piece_signatures(word_pieces, kind))`: top1, top5, mrr, rank_percentile.
-  let reference = [
-    (SignatureKind::Total, [0.125, 0.625, 0.339_732_142_857_142_8, 0.5]),
-    (
-      SignatureKind::Multiset,
-      [0.625, 1.0, 0.760_416_666_666_666_6, 0.892_857_142_857_142_8],
-    ),
-    (SignatureKind::Profile, [0.875, 1.0, 0.9375, 0.982_142_857_142_857_2]),
-  ];
+  // Each signature by its definition, from the table's counts.
+  let of_text: Vec<[Vec<u32>; 3]> = table.iter().map(|row| signatures(&row.map(u32::from))).collect();
+  let kinds = [SignatureKind::Total, SignatureKind::Multiset, SignatureKind::Profile];
 
-  for (kind, [top1, top5, mrr, percentile]) in reference {
+  for (place, kind) in kinds.into_iter().enumerate() {
+    let signature = |text: usize| &of_text[text][place];
+
     let ranking = floor_ranking(
       &FloorSpec::Signature { kind },
       &gallery,
@@ -153,14 +180,13 @@ fn the_signature_floor_on_a_text_gallery_is_the_reference_signature_oracle() -> 
       &Fit::None,
       &Cancel::new(),
     )?;
-    let [r1, r5, _, rr, rp] = pooled_metrics(&ranking);
+    let matches = |query: usize, text: usize| signature(query) == signature(text);
 
-    assert_close(
-      [r1, r5, 0.0, rr, rp],
-      [top1, top5, 0.0, mrr, percentile],
-      &format!("signature {kind}"),
-    );
+    compared += assert_brute_force(&ranking, table.len(), &matches, &format!("signature {kind}"));
   }
+
+  println!("compared {compared} values");
+  assert!(compared > 0);
 
   Ok(())
 }
@@ -238,6 +264,7 @@ fn the_feature_floor_needs_a_train_split_and_a_reader_gallery() -> Result<(), Ve
     features: vec![NamedFeatures {
       name: "gaze".into(),
       values: &values,
+      targets: None,
     }],
   };
   let spec = FloorSpec::Features { name: "gaze".into() };
@@ -261,18 +288,209 @@ fn the_feature_floor_needs_a_train_split_and_a_reader_gallery() -> Result<(), Ve
 fn defaults_add_signatures_and_features_when_given() -> Result<(), VerdictError> {
   let pieces = PieceCounts::default();
   let values = Embeddings::new(vec![0.0; 2], 2)?;
-  let inputs = FloorInputs {
-    pieces: Some(&pieces),
-    features: vec![NamedFeatures {
-      name: "gaze".into(),
-      values: &values,
-    }],
+  let readings = one_reading_per_text(&[3]);
+  let texts = TextVectors {
+    ids: vec![1],
+    vectors: Embeddings::new(vec![1.0, 0.0], 2)?,
+  };
+  let gaze = |targets| NamedFeatures {
+    name: "gaze".into(),
+    values: &values,
+    targets,
   };
 
-  let floors = FloorSpec::defaults(&inputs);
+  // Without text targets a feature set cannot be mapped to texts: only its features floor is listed.
+  let untargeted = FloorSpec::defaults(&FloorInputs {
+    pieces: Some(&pieces),
+    features: vec![gaze(None)],
+  });
 
-  assert_eq!(floors.len(), 3 + 3 + 1);
-  assert_eq!(floors.last(), Some(&FloorSpec::Features { name: "gaze".into() }));
+  // Three lengths, the position, three signatures, then the feature floors.
+  assert_eq!(untargeted.len(), 3 + 1 + 3 + 1);
+  assert_eq!(untargeted[3], FloorSpec::Position);
+  assert_eq!(untargeted[7..], [FloorSpec::Features { name: "gaze".into() }]);
+
+  let floors = FloorSpec::defaults(&FloorInputs {
+    pieces: Some(&pieces),
+    features: vec![gaze(Some(TextTargets {
+      readings: &readings,
+      texts: &texts,
+    }))],
+  });
+
+  // With them, each feature set gives its features floor and its features-to-text floor; `defaults_for` keeps the one
+  // that runs on a gallery.
+  assert_eq!(floors.len(), 3 + 1 + 3 + 2);
+  assert_eq!(
+    floors[7..],
+    [
+      FloorSpec::Features { name: "gaze".into() },
+      FloorSpec::FeaturesToText {
+        name: "gaze".into(),
+        ridge: DEFAULT_RIDGE,
+      },
+    ]
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_features_to_text_map_fits_on_the_train_readings_with_a_text_and_refuses_fewer_than_its_features()
+-> Result<(), VerdictError> {
+  let readings = Readings::new(ReadingColumns {
+    subjects: vec!["S".into()],
+    tasks: vec!["read".into()],
+    subject: vec![0; 5],
+    task: vec![0; 5],
+    stimulus: vec![1, 0, 2, 3, 0],
+    length: vec![4; 5],
+    recording: None,
+  })?;
+
+  assert_eq!(features_to_text_rows(&readings, &[0, 1, 2, 4], 2), Ok(vec![0, 2]));
+  assert_eq!(
+    features_to_text_rows(&readings, &[0, 1, 2, 4], 3),
+    Err(TooFewTexts { fitted: 2, dim: 3 })
+  );
+
+  Ok(())
+}
+
+#[test]
+fn the_rank_workload_counts_its_candidate_passes() -> Result<(), VerdictError> {
+  let cohort = Cohort::small();
+  let gallery = cohort.gallery(GallerySpec::CrossReader);
+  let inputs = cohort.inputs();
+  let floors: Vec<FloorSpec> = FloorSpec::defaults(&inputs).into_iter().take(6).collect();
+  let cancel = Cancel::new();
+  let passes = std::sync::atomic::AtomicUsize::new(0);
+
+  let cosine = crate::Cosine::from_normalised(&gallery, &cohort.vectors, &cohort.vectors)?;
+  let model = crate::rank::rank_counted(
+    &gallery,
+    &cosine,
+    &KS,
+    true,
+    &cancel,
+    crate::rank::SCORE_BUDGET_BYTES,
+    &passes,
+  )?;
+
+  for spec in &floors {
+    floor_ranking_counted(spec, &gallery, &inputs, &Fit::None, &cancel, &passes)?;
+  }
+
+  let passes = passes.into_inner();
+
+  println!(
+    "rank/model+6-floors: {} queries, 1 model and {} floors, {passes} candidate passes",
+    gallery.query_count(),
+    floors.len()
+  );
+  assert_eq!(floors.len(), 6);
+  assert!(model.scored() > 0);
+  assert!(passes > 0);
+
+  Ok(())
+}
+
+#[test]
+fn a_folds_floors_and_scorecard_count_their_candidate_passes() -> Result<(), Box<dyn std::error::Error>> {
+  let root = the_view::testing::tempdir()?;
+  let store = the_store::Store::open(root.path())?;
+  let cohort = Cohort::small();
+  let spec = GallerySpec::CrossReaderLengthBand { tol: 1 };
+  let gallery = cohort.gallery(spec);
+  let inputs = cohort.inputs();
+  let floors = FloorSpec::defaults_for(spec, &inputs);
+  let cancel = Cancel::new();
+  let passes = std::sync::atomic::AtomicUsize::new(0);
+
+  let made =
+    crate::FloorCache::new(&store).rankings_counted(&floors, &gallery, &inputs, &Fit::None, &cancel, &passes)?;
+  let after_floors = passes.load(std::sync::atomic::Ordering::Relaxed);
+
+  let (readings_key, _) = crate::column_readings(&store, &cohort.readings)?;
+  let context = crate::ScoringContext::default();
+  let request = crate::ScorecardRequest {
+    readings_key,
+    gallery: &gallery,
+    readings: &cohort.readings,
+    query_vectors: cohort.vectors.digest(),
+    universe_vectors: cohort.vectors.digest(),
+    floors: &floors,
+    inputs: &inputs,
+    context: &context,
+  };
+  let source = || crate::Cosine::from_normalised(&gallery, &cohort.vectors, &cohort.vectors);
+  let card = crate::artifacts::cached_scorecard_counted(&store, &request, source, &cancel, &passes)?;
+
+  let passes = passes.into_inner();
+
+  println!(
+    "floors/fold/cold: {} queries, {} floors made, {after_floors} candidate passes; then one scorecard: {passes} in all",
+    gallery.query_count(),
+    made.made
+  );
+  assert_eq!((made.made, card.floors_found), (floors.len(), floors.len()));
+  assert!(passes > 0);
+
+  Ok(())
+}
+
+#[test]
+fn every_floor_name_and_signature_kind_keeps_its_stored_spelling() -> Result<(), Box<dyn std::error::Error>> {
+  assert_eq!(SignatureKind::NAMES, ["total", "multiset", "profile"]);
+  assert_eq!(
+    serde_json::to_string(&SignatureKind::ALL)?,
+    r#"["total","multiset","profile"]"#
+  );
+  assert_eq!(
+    serde_json::to_string(&FloorSpec::Signature {
+      kind: SignatureKind::Profile
+    })?,
+    r#"{"floor":"signature","kind":"profile"}"#
+  );
+
+  let named = [
+    (FloorSpec::Length { tol: 1 }, "length:1"),
+    (
+      FloorSpec::Signature {
+        kind: SignatureKind::Total,
+      },
+      "signature:total",
+    ),
+    (FloorSpec::Features { name: "gaze".into() }, "features:gaze"),
+    (
+      FloorSpec::FeaturesToText {
+        name: "gaze".into(),
+        ridge: 1000,
+      },
+      "features_to_text:gaze:1000",
+    ),
+  ];
+
+  for (spec, name) in &named {
+    assert_eq!(spec.name(), *name);
+  }
+
+  for (spec, name) in &named[..2] {
+    assert_eq!(name.parse::<FloorSpec>().as_ref(), Ok(spec), "{name} reads back");
+  }
+
+  assert_eq!(
+    "signature:bag".parse::<FloorSpec>().map_err(|error| error.to_string()),
+    Err(r#"floor "signature:bag" has an unknown signature "bag"; choose one of total, multiset, profile"#.to_owned())
+  );
+  assert!(matches!(
+    "length:x".parse::<FloorSpec>(),
+    Err(FloorNameError::Tolerance { .. })
+  ));
+  assert!(matches!(
+    "features:gaze".parse::<FloorSpec>(),
+    Err(FloorNameError::Unknown(_))
+  ));
 
   Ok(())
 }

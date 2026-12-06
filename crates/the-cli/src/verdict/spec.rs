@@ -1,6 +1,6 @@
 //! The words `--gallery` and `--floors` take, parsed into the library's specs.
 
-use the::verdict::{FloorSpec, GallerySpec, SignatureKind};
+use the::verdict::{BandMismatch, FloorNameError, FloorSpec, GalleryName, GallerySpec};
 
 /// The gallery of the command line's name: `cross-reader`, `cross-reader-band:TOL`, `text` or `text-band:TOL`.
 ///
@@ -13,36 +13,25 @@ pub(super) fn gallery(text: &str) -> Result<GallerySpec, String> {
     None => (text, None),
   };
 
-  match (name, tol) {
-    ("cross-reader", None) => Ok(GallerySpec::CrossReader),
-    ("text", None) => Ok(GallerySpec::Text),
-    ("cross-reader-band", Some(tol)) => Ok(GallerySpec::CrossReaderLengthBand { tol }),
-    ("text-band", Some(tol)) => Ok(GallerySpec::TextLengthBand { tol }),
-    ("cross-reader-band" | "text-band", None) => Err(format!("`{name}` needs a tolerance: `{name}:TOL`")),
-    ("cross-reader" | "text", Some(_)) => Err(format!("`{name}` takes no tolerance; a band is `{name}-band:TOL`")),
-    _ => Err(format!(
+  let Some(gallery) = GalleryName::from_name(name) else {
+    return Err(format!(
       "unknown gallery `{text}`: use cross-reader, cross-reader-band:TOL, text or text-band:TOL"
-    )),
-  }
+    ));
+  };
+
+  gallery.spec(tol).map_err(|error| match error {
+    BandMismatch::NeedsTolerance(_) => format!("`{name}` needs a tolerance: `{name}:TOL`"),
+    BandMismatch::NoBand(_) => format!("`{name}` takes no tolerance; a band is `{name}-band:TOL`"),
+  })
 }
 
-/// The floor of the command line's name: `length:TOL` or `signature:total|multiset|profile`.
+/// The floor of the command line's name: `length:TOL`, `position` or `signature:total|multiset|profile`.
 ///
 /// # Errors
 ///
 /// A message naming the accepted forms when `text` is none of them.
 pub(super) fn floor(text: &str) -> Result<FloorSpec, String> {
-  match text.split_once(':') {
-    Some(("length", tol)) => Ok(FloorSpec::Length { tol: tolerance(tol)? }),
-    Some(("signature", kind)) => SignatureKind::ALL
-      .into_iter()
-      .find(|known| known.to_string() == kind)
-      .map(|kind| FloorSpec::Signature { kind })
-      .ok_or_else(|| format!("unknown signature `{kind}`: use total, multiset or profile")),
-    _ => Err(format!(
-      "unknown floor `{text}`: use length:TOL or signature:total|multiset|profile"
-    )),
-  }
+  text.parse().map_err(|error: FloorNameError| error.to_string())
 }
 
 /// A word-count tolerance.
@@ -54,6 +43,8 @@ fn tolerance(text: &str) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
+  use the::verdict::SignatureKind;
+
   use super::*;
 
   #[test]

@@ -2,74 +2,58 @@
 
 use std::process::ExitCode;
 
-use clap::ValueEnum;
-use color_eyre::eyre::{Result, ensure, eyre};
+use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
 use the::ir::{EventKind, StreamKind};
 use the::store::{Cancel, Store};
 use the::verdict::{
-  Fit, FloorCache, FloorInputs, FloorSpec, GallerySpec, LosoSummary, Scorecard, ScoringContext, floor_scorecards,
-  frame_readings,
+  FloorInputs, FloorSpec, FloorsOver, FoldFloors, GallerySpec, LosoSummary, Scorecard, ScoringContext, floors_over,
 };
 use the::view::{Epoch, Protocol, Signal, Split, View};
 
-use super::{Sampling, galleries, print, spec};
+use super::score::floors_help;
+use super::{Sampling, print, spec};
+use crate::closed::one_of;
 use crate::output::emit;
 
 /// The dataset a command acts on when none is named.
 const DEFAULT_DATASET: &str = the::data::DEFAULT;
 
-/// What an epoch is anchored on, and so what one reading is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Anchor {
-  /// A sentence read: its stimulus is the sentence and its length the sentence's word count.
-  Sentence,
-  /// A trial: its stimulus is the class label, and it has no word count.
-  Trial,
-  /// A word read: its stimulus is the sentence it sits in.
-  Word,
-  /// A fixation: its stimulus is the sentence it sits in.
-  Fixation,
-}
+/// The event kinds an epoch can be anchored on, as `--anchor` lists them.
+const ANCHORS: &[EventKind] = &[
+  EventKind::Sentence,
+  EventKind::Trial,
+  EventKind::Word,
+  EventKind::Fixation,
+];
 
-impl Anchor {
-  /// The event kind epochs are made around.
-  const fn event(self) -> EventKind {
-    match self {
-      Self::Sentence => EventKind::Sentence,
-      Self::Trial => EventKind::Trial,
-      Self::Word => EventKind::Word,
-      Self::Fixation => EventKind::Fixation,
-    }
-  }
-
-  /// The event kind a fold is made of: the unit whose text is the stimulus.
-  const fn unit(self) -> EventKind {
-    match self {
-      Self::Sentence | Self::Word | Self::Fixation => EventKind::Sentence,
-      Self::Trial => EventKind::Trial,
-    }
+/// The event kind a fold of `anchor` readings is made of: the unit whose text is the stimulus (a word or a fixation
+/// reads its sentence).
+const fn fold_unit(anchor: EventKind) -> EventKind {
+  match anchor {
+    EventKind::Trial => EventKind::Trial,
+    _ => EventKind::Sentence,
   }
 }
 
 /// The options of `the verdict floors`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-  /// The built dataset to read.
+  /// The built dataset to read, by id.
   #[arg(long, default_value = DEFAULT_DATASET)]
   dataset: String,
   /// Only these tasks of the dataset [default: every task].
-  #[arg(long, value_delimiter = ',', value_name = "TASK")]
+  #[arg(long, value_delimiter = ',', value_name = "TASK,..")]
   tasks: Vec<String>,
-  /// What one reading is.
-  #[arg(long, value_enum, default_value_t = Anchor::Sentence)]
-  anchor: Anchor,
+  /// What one reading is, and so what its stimulus is: a sentence read (its stimulus the sentence, its length the
+  /// word count), a trial (its class label, no word count), or a word or fixation (the sentence it sits in).
+  #[arg(long, value_parser = one_of(ANCHORS), default_value_t = EventKind::Sentence)]
+  anchor: EventKind,
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL.
   #[arg(long, value_parser = spec::gallery, default_value = "cross-reader", value_name = "GALLERY")]
   gallery: GallerySpec,
-  /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2,
-  /// leaving out any that every candidate of a banded gallery already passes].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR")]
+  /// The floors, comma-separated; the help text is [`floors_help`], shared with `the verdict score`.
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..", help = floors_help())]
   floors: Vec<FloorSpec>,
   /// Only this fold (a row of the dataset's leave-one-subject-out folds, from 0).
   #[arg(long, conflicts_with = "loso", value_name = "N")]
@@ -150,9 +134,9 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
   let view = if tasks.is_empty() { view } else { view.tasks(&tasks)? };
 
   let stream = view.stream(StreamKind::Neural)?.to_owned();
-  let epochs = view.epochs(&Epoch::new(args.anchor.event(), stream))?;
-  let masks = view.masks(&epochs, args.anchor.unit())?;
-  let splits = view.splits(&Split::new(Protocol::Loso, args.anchor.unit()))?;
+  let epochs = view.epochs(&Epoch::new(args.anchor, stream))?;
+  let masks = view.masks(&epochs, fold_unit(args.anchor))?;
+  let splits = view.splits(&Split::new(Protocol::Loso, fold_unit(args.anchor)))?;
   let base = view.frame(&epochs, &Signal::default())?;
 
   let count = splits.folds().len();
@@ -173,89 +157,77 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
     ..ScoringContext::default()
   };
 
-  let mut reports = Vec::with_capacity(folds.len());
-  let mut by_floor: Vec<Vec<Scorecard>> = vec![Vec::new(); asked.len()];
-
-  // One fold at a time: each floor's ranking and each bootstrap already run on all cores.
-  for fold in folds {
-    let frame = base.clone().fold(&masks, &splits, fold)?;
-    let stored = frame_readings(store, &view, &frame, cancel)?;
-    let readings = &stored.readings.readings;
-    let selection = stored.readings.selection()?;
-
-    let texts = args.gallery.is_text().then(|| galleries::stimuli(readings));
-    let gallery = galleries::build(args.gallery, readings, &selection.queries, texts.as_deref())?;
-
-    let cached = FloorCache::new(store).rankings(&asked, &gallery, &inputs, &Fit::None, cancel)?;
-    let cards = floor_scorecards(&gallery, readings, &cached.rankings, &context, cancel)?;
-    let held_out = splits
-      .folds()
-      .get(fold)
-      .map(|held| held.held_out.clone())
-      .ok_or_else(|| eyre!("fold {fold}"))?;
-
+  // Each fold's text prints the moment it finishes, so a long sweep shows its progress.
+  let mut on_fold = |fold: &FoldFloors| {
     if !json {
-      println!("fold {fold}: held out {held_out}");
-      print::floor_table(&cards);
-      println!("{}", print::cache_line(cached.hits, cached.made));
+      println!("fold {}: held out {}", fold.fold, fold.held_out);
+      print::floor_table(&fold.cards);
+      println!("{}", print::cache_line(fold.hits, fold.made));
     }
-
-    for (slot, (_, card)) in by_floor.iter_mut().zip(&cards) {
-      slot.push(card.clone());
-    }
-
-    reports.push(FoldReport {
-      fold,
-      held_out,
-      readings: stored.key.to_hex(),
-      floors: cards
-        .into_iter()
-        .zip(&cached.outcomes)
-        .map(|((floor, scorecard), &outcome)| FloorReport {
-          floor,
-          cache: print::outcome_word(outcome),
-          scorecard,
-        })
-        .collect(),
-    });
-  }
-
-  let spreads: Vec<Spread> = if reports.len() > 1 {
-    asked
-      .iter()
-      .zip(&by_floor)
-      .map(|(floor, cards)| {
-        Ok(Spread {
-          floor: floor.clone(),
-          summary: LosoSummary::from_folds(cards)?,
-        })
-      })
-      .collect::<Result<_>>()?
-  } else {
-    Vec::new()
   };
+
+  let sweep = floors_over(
+    store,
+    &FloorsOver {
+      view: &view,
+      base: &base,
+      masks: &masks,
+      splits: &splits,
+      gallery: args.gallery,
+      floors: &asked,
+      context: &context,
+      lookahead: true,
+    },
+    &folds,
+    cancel,
+    &mut on_fold,
+  )?;
 
   if json {
     emit(&Document {
       dataset: args.dataset.clone(),
-      anchor: format!("{:?}", args.anchor).to_lowercase(),
+      anchor: args.anchor.name().to_owned(),
       tasks: args.tasks.clone(),
       gallery: args.gallery,
-      folds: reports,
-      spreads,
+      folds: sweep.folds.into_iter().map(FoldReport::from).collect(),
+      spreads: sweep
+        .spreads
+        .into_iter()
+        .map(|(floor, summary)| Spread { floor, summary })
+        .collect(),
     })?;
   } else {
-    for spread in &spreads {
-      print::spread(&spread.floor, &spread.summary);
+    for (floor, summary) in &sweep.spreads {
+      print::spread(floor, summary);
     }
   }
 
   Ok(ExitCode::SUCCESS)
 }
 
+impl From<FoldFloors> for FoldReport {
+  fn from(fold: FoldFloors) -> Self {
+    Self {
+      fold: fold.fold,
+      held_out: fold.held_out,
+      readings: fold.readings.to_hex(),
+      floors: fold
+        .cards
+        .into_iter()
+        .zip(&fold.outcomes)
+        .map(|((floor, scorecard), &outcome)| FloorReport {
+          floor,
+          cache: print::outcome_word(outcome),
+          scorecard,
+        })
+        .collect(),
+    }
+  }
+}
+
 /// The name a number's basis gives its dataset: the id, the tasks when narrowed, and what one reading is.
 fn dataset_name(args: &Args) -> String {
-  let anchor = format!("{:?}", args.anchor).to_lowercase();
+  let anchor = args.anchor;
 
   if args.tasks.is_empty() {
     format!("{} ({anchor} readings)", args.dataset)

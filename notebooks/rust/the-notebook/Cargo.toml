@@ -1,0 +1,64 @@
+[package]
+name = "the-notebook"
+description = "Non-generic helpers that keep the Rust cells of the thought-embeddings notebooks short."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: not a member of the repository's, so building it changes no repository manifest and no
+# `closures.lock`. Its `Cargo.lock` is the root lock plus what polars and plotly add; `notebooks/tools/nb.py check`
+# keeps the two aligned.
+[workspace]
+resolver = "3"
+
+# The notebooks run on the demo workspace by default, which the facade builds behind `testing`; the Python wheel the
+# notebooks install carries the same fixtures. So `testing` is on unless a build turns the defaults off. The GPU
+# backends are forwarded to the facade, which forwards them down to the compute crate.
+[features]
+default = ["testing"]
+testing = ["the/testing"]
+cuda = ["the/cuda"]
+metal = ["the/metal"]
+rocm = ["the/rocm"]
+vulkan = ["the/vulkan"]
+
+[dependencies]
+the = { path = "../../../crates/the" }
+# No `fmt`: tables are shown as HTML, built from each value's own `Display`, so the terminal table stack is never
+# compiled.
+polars = { version = "0.55.2", default-features = false }
+plotly = { version = "0.14.1", default-features = false }
+rayon = "1.12.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+thiserror = "2.0.21"
+uuid = { version = "1.29.2", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+# Reads this manifest and the root's for the alignment checks in `tests/manifest.rs`.
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+
+[lints]
+workspace = true
+
+# A copy of the repository's `[workspace.lints]`; `tests/manifest.rs` fails when the two differ.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# No `unwrap` or `expect` in library code; `clippy.toml` lets tests through.
+unwrap_used = "warn"
+expect_used = "warn"
+# Every item, public or private, carries a doc comment.
+missing_docs_in_private_items = "warn"
+# Every `unsafe` block says why it is sound.
+undocumented_unsafe_blocks = "warn"
+# A silenced lint says why, in the attribute, and is an `expect` that fails once the lint stops firing.
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"

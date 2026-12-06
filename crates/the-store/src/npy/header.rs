@@ -4,10 +4,10 @@ use super::dtype::Dtype;
 use super::{MAGIC, PREAMBLE_V1};
 use crate::hashing::HEADER_LEN;
 
-/// The 4,096-byte v1.0 header for an array of `dtype` and `shape`, or `None` if the text does not fit.
+/// The header dictionary as numpy writes it, without padding or the final newline.
 ///
 /// `shape` is every dimension, leading first. A one-element shape is written as Python's `(n,)`.
-pub(super) fn header(dtype: Dtype, shape: &[u64]) -> Option<[u8; HEADER_LEN]> {
+fn dictionary(dtype: Dtype, shape: &[u64]) -> String {
   let dims: Vec<String> = shape.iter().map(u64::to_string).collect();
 
   let tuple = if dims.len() == 1 {
@@ -16,26 +16,43 @@ pub(super) fn header(dtype: Dtype, shape: &[u64]) -> Option<[u8; HEADER_LEN]> {
     format!("({})", dims.join(", "))
   };
 
-  let text = format!(
+  format!(
     "{{'descr': '{}', 'fortran_order': False, 'shape': {tuple}, }}",
     dtype.descr()
-  );
+  )
+}
 
-  if PREAMBLE_V1 + text.len() + 1 > HEADER_LEN {
+/// The v1.0 preamble (magic, version, header length) followed by `text` padded with spaces to `total` bytes and a
+/// newline, or `None` if the text does not fit or the length does not fit the `u16` field.
+fn frame(text: &str, total: usize) -> Option<Vec<u8>> {
+  if PREAMBLE_V1 + text.len() + 1 > total {
     return None;
   }
 
-  let mut out = [b' '; HEADER_LEN];
+  let text_len = u16::try_from(total - PREAMBLE_V1).ok()?;
+
+  let mut out = vec![b' '; total];
   out[..6].copy_from_slice(MAGIC);
   out[6] = 1;
   out[7] = 0;
-
-  let text_len = u16::try_from(HEADER_LEN - PREAMBLE_V1).ok()?;
   out[8..10].copy_from_slice(&text_len.to_le_bytes());
   out[PREAMBLE_V1..PREAMBLE_V1 + text.len()].copy_from_slice(text.as_bytes());
-  out[HEADER_LEN - 1] = b'\n';
+  out[total - 1] = b'\n';
 
   Some(out)
+}
+
+/// The 4,096-byte v1.0 header for an array of `dtype` and `shape`, or `None` if the text does not fit.
+pub(super) fn header(dtype: Dtype, shape: &[u64]) -> Option<[u8; HEADER_LEN]> {
+  frame(&dictionary(dtype, shape), HEADER_LEN)?.try_into().ok()
+}
+
+/// The v1.0 header for an array of `dtype` and `shape`, padded to the next multiple of 64 as numpy itself writes it,
+/// or `None` if the text does not fit.
+pub(super) fn compact_header(dtype: Dtype, shape: &[u64]) -> Option<Vec<u8>> {
+  let text = dictionary(dtype, shape);
+
+  frame(&text, (PREAMBLE_V1 + text.len() + 1).next_multiple_of(64))
 }
 
 /// A minimal reader for the Python-literal header dictionary numpy writes.

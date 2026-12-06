@@ -24,6 +24,9 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The closure code the store's build script checks with; it has no build script, so a stale `closures.lock` never
+# stops this tool, which rewrites it.
+the-lockfile.workspace = true
 # Budgets are rewritten by `--update-budgets`, so this crate alone asks for `display`.
 toml = { workspace = true, features = ["display"] }
 

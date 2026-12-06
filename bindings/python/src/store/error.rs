@@ -15,7 +15,7 @@ native_error! {
   ///     ...     store.verify('not-a-key')
   ///     ... except StoreError as error:
   ///     ...     print(error)
-  ///     not a valid key: "not-a-key"
+  ///     'not-a-key' is not a valid key: a key is 64 lowercase hex characters, as the store returns them
   StoreError in "thought_embeddings.store";
 
   /// Creates the error with its message, as Python code raising it would.
@@ -35,9 +35,11 @@ native_error! {
   str;
 }
 
-/// Wraps any displayable error as a Python `StoreError` whose message is the error's `Display` text.
+/// Wraps an error or a message as a Python `StoreError` whose text is the error's message and every cause beneath it.
 ///
-/// `error` is usually a [`the::store::StoreError`], a serde error or a plain message.
-pub(crate) fn to_py(error: impl std::fmt::Display) -> PyErr {
-  PyErr::new::<StoreError, _>(error.to_string())
+/// `error` is usually a [`the::store::StoreError`], a serde error or a plain message (`String` or `&str`).
+pub(crate) fn to_py(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> PyErr {
+  let error = error.into();
+
+  PyErr::new::<StoreError, _>(crate::error::with_causes(&*error))
 }

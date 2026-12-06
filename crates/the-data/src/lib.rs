@@ -32,7 +32,6 @@ pub mod zuco1;
 pub mod zuco2;
 
 use the_adapter::{Adapter, IngestError};
-use the_store::CrateStatus;
 
 /// Every implemented adapter, by dataset id.
 pub static ADAPTERS: [&(dyn Adapter + Send); 2] = [&zuco1::ZUCO1, &zuco2::ZUCO2];
@@ -68,14 +67,6 @@ pub fn adapter(id: &str) -> Result<&'static dyn Adapter, IngestError> {
       implemented: IMPLEMENTED,
     })
 }
-
-/// This crate's status.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-data",
-  phase: 1,
-  built: true,
-  summary: "Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry",
-};
 
 #[cfg(test)]
 mod tests {

@@ -9,6 +9,11 @@ const BETA: f64 = 5.0;
 /// Taps on each side of the centre, per unit of the larger of the ratio's two terms.
 const HALF_PER_RATE: u64 = 10;
 
+// A Kaiser window of beta 5 has a transition band about 5.85 / half wide, in units of the cutoff's own scale, so this
+// many taps per side over the cutoff puts the band within a quarter of the cutoff: a 40 Hz low-pass stops by 50 Hz.
+/// Taps on each side of the centre per unit of the inverse low-pass cutoff (as a fraction of the upsampled Nyquist).
+const HALF_PER_LOWPASS: f64 = 12.0;
+
 // Beyond this the filter has hundreds of thousands of taps; such a rate is better reached in two steps.
 /// The largest term a ratio may have once reduced.
 pub(crate) const MAX_TERM: u64 = 10_000;
@@ -119,7 +124,28 @@ fn sinc(x: f64) -> f64 {
   px.sin() / px
 }
 
-/// The polyphase filter for one [`Ratio`]: a low-pass FIR at the lower of the two Nyquist rates, scaled by `up`.
+/// The cutoff of a low-pass at `lowpass_hz` on a recording at `from_hz` resampled by `ratio`, as a fraction of the
+/// upsampled Nyquist rate (`firwin`'s scale), when it is below the one the rate change needs; `None` when the rate
+/// change filters as much already, so the low-pass changes nothing.
+///
+/// # Errors
+///
+/// A message if `lowpass_hz` is not finite and positive.
+pub(crate) fn lowpass_cutoff(ratio: Ratio, from_hz: f64, lowpass_hz: f64) -> Result<Option<f64>, String> {
+  if !(lowpass_hz.is_finite() && lowpass_hz > 0.0) {
+    return Err(format!("a low-pass at {lowpass_hz} Hz: it must be finite and positive"));
+  }
+
+  // Both terms are at most MAX_TERM, exact in f64.
+  #[expect(clippy::cast_precision_loss, reason = "small whole numbers, exact in f64")]
+  let (up, rate) = (ratio.up as f64, ratio.up.max(ratio.down) as f64);
+  let cutoff = 2.0 * lowpass_hz / (from_hz * up);
+
+  Ok((cutoff < 1.0 / rate).then_some(cutoff))
+}
+
+/// The polyphase filter for one [`Ratio`]: a low-pass FIR at the lower of the two Nyquist rates (or at a lower
+/// cutoff, when one is asked for), scaled by `up`.
 #[derive(Debug, Clone)]
 pub(crate) struct Polyphase {
   /// The ratio.
@@ -133,14 +159,33 @@ pub(crate) struct Polyphase {
 impl Polyphase {
   /// The filter `SciPy`'s `resample_poly(x, up, down)` designs: `firwin(2 half + 1, 1 / max(up, down),
   /// window=('kaiser', 5.0))`, scaled to sum to `up`.
+  #[cfg(test)]
   pub(crate) fn new(ratio: Ratio) -> Self {
+    Self::with_cutoff(ratio, None)
+  }
+
+  /// The filter `SciPy`'s `resample_poly(x, up, down)` designs, its cutoff lowered to `cutoff` (from
+  /// [`lowpass_cutoff`]) and its taps lengthened so the transition stays within a quarter of the cutoff; `None` is
+  /// `SciPy`'s design exactly.
+  pub(crate) fn with_cutoff(ratio: Ratio, cutoff: Option<f64>) -> Self {
     let rate = ratio.up.max(ratio.down);
-    let half = HALF_PER_RATE * rate;
+
+    // The longer of the two designs' lengths; the low-pass's is a few hundred taps at most for any EEG rate.
+    #[expect(
+      clippy::cast_possible_truncation,
+      clippy::cast_sign_loss,
+      reason = "a positive tap count far below u64::MAX"
+    )]
+    let half = cutoff
+      .map_or(HALF_PER_RATE * rate, |cutoff| {
+        (HALF_PER_LOWPASS / cutoff).ceil().min(1e9) as u64
+      })
+      .max(HALF_PER_RATE * rate);
     let count = 2 * half + 1;
 
-    // Both are at most 2 * 10 * MAX_TERM + 1, exact in f64.
+    // Both are at most a few times 10^9, exact in f64.
     #[expect(clippy::cast_precision_loss, reason = "small whole numbers, exact in f64")]
-    let (cutoff, centre, last) = (1.0 / rate as f64, half as f64, (count - 1) as f64);
+    let (cutoff, centre, last) = (cutoff.unwrap_or(1.0 / rate as f64), half as f64, (count - 1) as f64);
 
     let norm = bessel_i0(BETA);
 
@@ -259,6 +304,29 @@ mod tests {
     for (a, b) in filter.taps.iter().zip(filter.taps.iter().rev()) {
       assert!((a - b).abs() < 1e-15);
     }
+  }
+
+  #[test]
+  fn a_low_pass_only_counts_below_the_rate_change_and_lengthens_the_filter() -> Result<(), String> {
+    let down = Ratio { up: 1, down: 5 };
+
+    assert_eq!(
+      lowpass_cutoff(down, 500.0, 60.0)?,
+      None,
+      "100 Hz already stops at 50 Hz"
+    );
+    assert_eq!(lowpass_cutoff(down, 500.0, 40.0)?, Some(0.16));
+    assert!(lowpass_cutoff(down, 500.0, f64::NAN).is_err() && lowpass_cutoff(down, 500.0, 0.0).is_err());
+
+    let same = Ratio { up: 1, down: 1 };
+    let filter = Polyphase::with_cutoff(same, lowpass_cutoff(same, 1000.0, 40.0)?);
+    let sum: f64 = filter.taps.iter().sum();
+
+    assert_eq!(filter.taps.len(), 2 * 150 + 1);
+    assert!((sum - 1.0).abs() < 1e-12, "unit gain at zero frequency");
+    assert_eq!(Polyphase::with_cutoff(down, None).taps, Polyphase::new(down).taps);
+
+    Ok(())
   }
 
   #[test]

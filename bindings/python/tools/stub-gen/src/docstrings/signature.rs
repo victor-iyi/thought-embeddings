@@ -137,7 +137,37 @@ fn clean_type(annotation: &str) -> String {
     .find_map(|&q| annotation.strip_prefix(q).and_then(|inner| inner.strip_suffix(q)))
     .unwrap_or(annotation);
 
-  unquoted.replace("typing.", "")
+  without_typing_prefix(unquoted)
+}
+
+/// `text` with each `typing.` that starts a dotted name dropped; one inside a longer path (`numpy.typing.`) is kept,
+/// since `numpy.ArrayLike` would name nothing.
+///
+/// # Examples
+///
+/// Shown in use by `tests::a_typing_module_inside_a_longer_path_keeps_its_name`: `numpy.typing.ArrayLike |
+/// typing.Sequence[int]` becomes `numpy.typing.ArrayLike | Sequence[int]`.
+fn without_typing_prefix(text: &str) -> String {
+  const PREFIX: &str = "typing.";
+
+  let mut kept = String::with_capacity(text.len());
+  let mut copied = 0;
+
+  for (at, _) in text.match_indices(PREFIX) {
+    let inside_a_name = text[..at]
+      .chars()
+      .next_back()
+      .is_some_and(|before| before == '.' || before == '_' || before.is_alphanumeric());
+
+    if !inside_a_name {
+      kept.push_str(&text[copied..at]);
+      copied = at + PREFIX.len();
+    }
+  }
+
+  kept.push_str(&text[copied..]);
+
+  kept
 }
 
 #[cfg(test)]
@@ -174,5 +204,14 @@ mod tests {
     assert_eq!(clean_type(" 'typing.Literal[\"a\"]' "), "Literal[\"a\"]");
     assert_eq!(clean_type("typing.Final[int] | None"), "Final[int] | None");
     assert_eq!(clean_type("str"), "str");
+  }
+
+  #[test]
+  fn a_typing_module_inside_a_longer_path_keeps_its_name() {
+    assert_eq!(
+      clean_type("numpy.typing.ArrayLike | typing.Sequence[int] | None"),
+      "numpy.typing.ArrayLike | Sequence[int] | None"
+    );
+    assert_eq!(clean_type("my_typing.X"), "my_typing.X");
   }
 }

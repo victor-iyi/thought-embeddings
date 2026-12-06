@@ -14,6 +14,7 @@ use the::store::{Cancel, Outcome, Store, StoreError};
 use super::build::{BuildReport, raced_line};
 use super::fixture::results_file;
 use super::{Action, INTERRUPTED, run, settle};
+use crate::tests::TestResult;
 
 /// A cancelled token, as the first interrupt leaves it.
 fn cancelled() -> Cancel {
@@ -24,8 +25,7 @@ fn cancelled() -> Cancel {
 }
 
 #[test]
-fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_or_a_unit()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_or_a_unit() -> TestResult {
   let work = tempfile::tempdir()?;
   let store = Store::open(work.path().join("store"))?;
 
@@ -39,6 +39,7 @@ fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_o
       dataset: "zuco1".to_owned(),
       source: source.clone(),
       downloads: Some(1),
+      refresh: false,
     },
     Action::Build {
       dataset: "zuco1".to_owned(),
@@ -46,6 +47,7 @@ fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_o
       fetch: false,
       jobs: Some(1),
       downloads: None,
+      refresh: false,
     },
   ];
 
@@ -60,7 +62,7 @@ fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_o
 }
 
 #[test]
-fn a_cancellation_from_either_layer_settles_as_interrupted() -> Result<(), Box<dyn std::error::Error>> {
+fn a_cancellation_from_either_layer_settles_as_interrupted() -> TestResult {
   let cancellations = [
     Report::from(IngestError::Cancelled),
     Report::from(IngestError::Store(StoreError::Cancelled)),
@@ -75,7 +77,7 @@ fn a_cancellation_from_either_layer_settles_as_interrupted() -> Result<(), Box<d
 }
 
 #[test]
-fn any_other_result_passes_through_settle_unchanged() -> Result<(), Box<dyn std::error::Error>> {
+fn any_other_result_passes_through_settle_unchanged() -> TestResult {
   assert_eq!(settle(Ok(ExitCode::FAILURE), "unused")?, ExitCode::FAILURE);
 
   let error = settle(Err(IngestError::NoRemote("zuco9".to_owned()).into()), "unused")
@@ -88,7 +90,7 @@ fn any_other_result_passes_through_settle_unchanged() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn a_build_report_holds_the_fetch_that_ran_before_it_and_null_without_one() -> Result<(), Box<dyn std::error::Error>> {
+fn a_build_report_holds_the_fetch_that_ran_before_it_and_null_without_one() -> TestResult {
   let work = tempfile::tempdir()?;
   let store = Store::open(work.path().join("store"))?;
   let source = work.path().join("source");
@@ -137,8 +139,7 @@ fn a_build_report_holds_the_fetch_that_ran_before_it_and_null_without_one() -> R
 }
 
 #[test]
-fn a_build_reports_the_work_it_did_twice_and_says_nothing_when_it_raced_with_no_one()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_build_reports_the_work_it_did_twice_and_says_nothing_when_it_raced_with_no_one() -> TestResult {
   let work = tempfile::tempdir()?;
   let store = Store::open(work.path().join("store"))?;
   let source = work.path().join("source");
@@ -162,4 +163,20 @@ fn a_build_reports_the_work_it_did_twice_and_says_nothing_when_it_raced_with_no_
   );
 
   Ok(())
+}
+
+#[test]
+fn refresh_needs_fetch_on_build() {
+  use clap::Parser as _;
+
+  let refused = crate::Cli::try_parse_from(["the", "ingest", "build", "--refresh"]).err();
+
+  assert_eq!(
+    refused.map(|error| error.kind()),
+    Some(clap::error::ErrorKind::MissingRequiredArgument),
+    "a build that does not fetch lists nothing to refresh"
+  );
+
+  assert!(crate::Cli::try_parse_from(["the", "ingest", "build", "--fetch", "--refresh"]).is_ok());
+  assert!(crate::Cli::try_parse_from(["the", "ingest", "fetch", "--refresh"]).is_ok());
 }

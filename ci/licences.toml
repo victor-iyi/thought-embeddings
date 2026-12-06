@@ -1,0 +1,25 @@
+# The licences a compiled third-party package may use, read by `crates/the/tests/licences.rs`.
+# A package passes when every `AND` side of its expression and at least one `OR` side is listed here.
+# Add an identifier only with a reason and the owner's agreement; the test names any package it does not cover.
+
+[allowed]
+"MIT" = "permissive; the licence of this workspace and of most of the tree"
+"MIT-0" = "MIT without the notice clause"
+"Apache-2.0" = "permissive, with a patent grant"
+"Apache-2.0 WITH LLVM-exception" = "Apache-2.0 with the LLVM runtime exception, which only widens what is allowed"
+"BSD-2-Clause" = "permissive, two clauses"
+"BSD-3-Clause" = "permissive, three clauses"
+"ISC" = "permissive, MIT-like"
+"Zlib" = "permissive, no notice needed in binaries"
+"0BSD" = "public-domain-equivalent, no conditions"
+"Unlicense" = "public-domain dedication"
+"Unicode-3.0" = "Unicode data tables; permissive with a notice"
+"CC0-1.0" = "public-domain dedication"
+"CDLA-Permissive-2.0" = "webpki-roots: the Mozilla root certificates ureq uses in the-ingest, data under a permissive data licence"
+"MPL-2.0" = "weak file-level copyleft: used unmodified as a dependency, so only its own files stay open"
+"BSL-1.0" = "Boost licence: permissive, no notice needed in binaries"
+
+# Packages that give their licence as a file, not an expression, so `cargo tree` prints none for them. Each is listed
+# by name and version as `"expression: why"`, after reading the file; an upgrade drops off the list and is read again.
+[licence-files]
+"cfg_block v0.1.1" = "Apache-2.0: its LICENSE file is the Apache License 2.0 notice (a dependency of turso_core)"

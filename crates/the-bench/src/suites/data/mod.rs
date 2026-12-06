@@ -6,6 +6,8 @@
 //! | `zuco1/lower` | lowers that L2 form into a THE-IR recording |
 //! | `zuco1/digest` | digests that L2 form, as the parity check does before it compares |
 //! | `zuco2/*` | the same three stages on a ZuCo 2.0 results file (MAT v7.3, `double` samples) |
+//! | `zuco/place/strided` | places each fixation's EEG in its sentence's buffer or a neighbour's, row by row |
+//! | `zuco/place/indexed` | the same, each buffer's first channel copied out once and scanned in order |
 //!
 //! Each corpus gets one synthetic results file. Both files hold the same sentences, words and fixations; each is in
 //! its corpus's own container and sample class. A file is laid out as a real one is. Most fixations repeat rows of
@@ -31,12 +33,14 @@
 //! wrote the same files, or made the same digest, as that first run.
 
 mod content;
+mod search;
 mod shape;
 mod stages;
 
 use the::data::zuco::{Corpus, Summary, Task};
 use the::data::{zuco1, zuco2};
 
+use self::search::Searches;
 use self::shape::Shape;
 use self::stages::Fixture;
 use crate::error::{BenchError, check};
@@ -65,6 +69,41 @@ pub fn data(suite: &mut Suite) -> Result<(), BenchError> {
   for corpus in CORPORA {
     benchmarks(suite, corpus, shape)?;
   }
+
+  placements(suite, shape)
+}
+
+/// The search alone, both ways: `zuco/place/strided` and `zuco/place/indexed`.
+///
+/// # Errors
+///
+/// [`BenchError::Benchmark`] if a segment is not placed where the shape put it.
+fn placements(suite: &mut Suite, shape: Shape) -> Result<(), BenchError> {
+  let searches = Searches::of(shape);
+
+  // Checked once before any clock starts, so a row cannot time a search that finds the wrong rows.
+  searches.strided()?;
+  searches.indexed()?;
+
+  for (name, indexed) in [("zuco/place/strided", false), ("zuco/place/indexed", true)] {
+    suite.bench(name, |b| {
+      b.throughput_bytes(searches.buffer_bytes());
+
+      b.try_iter(|| {
+        if indexed {
+          searches.indexed()
+        } else {
+          searches.strided()
+        }
+      })
+    })?;
+  }
+
+  suite.note(format!(
+    "zuco/place: {} segments against {} of sentence buffers.",
+    searches.segments(),
+    crate::table::bytes(searches.buffer_bytes()),
+  ));
 
   Ok(())
 }

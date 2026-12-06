@@ -1,0 +1,22 @@
+[package]
+name = "the-io"
+description = "The one async runtime of the workspace, for sockets and timers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+the-store.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

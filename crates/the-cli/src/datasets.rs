@@ -50,7 +50,7 @@ pub struct Args {
   #[arg(long, value_parser = clap::value_parser!(u8).range(TIERS))]
   tier: Option<u8>,
 
-  /// Every dataset, candidates included (by default: implemented, planned and tier 1).
+  /// Every dataset, candidates included [default: implemented, planned and tier 1 only].
   #[arg(long)]
   all: bool,
 }
@@ -72,7 +72,7 @@ struct Built<'a> {
   /// How many recordings the index holds.
   recordings: usize,
   /// Subjects with neural samples.
-  subjects: &'a [String],
+  subjects: &'a [the::ir::SubjectId],
   /// What the data allows.
   capabilities: &'a [Capability],
   /// Whether the source's native parse passed its parity check.
@@ -173,9 +173,10 @@ mod tests {
   use the::data::registry;
 
   use super::TIERS;
+  use crate::tests::TestResult;
 
   #[test]
-  fn every_registry_tier_is_one_the_tier_flag_accepts() -> Result<(), Box<dyn std::error::Error>> {
+  fn every_registry_tier_is_one_the_tier_flag_accepts() -> TestResult {
     for entry in registry::entries()? {
       assert!(
         TIERS.contains(&i64::from(entry.tier)),

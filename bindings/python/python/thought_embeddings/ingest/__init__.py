@@ -16,17 +16,24 @@ Example:
 from typing import Final
 
 from .._native import ingest as _native
-from .build import build
+from .build import BuildRecord, build
 from .schema import DimsRange, PathStats, Probe, VariableProbe, probe
 from .source import (
     FetchedFile,
+    FetchedFileRecord,
     FetchOutcome,
+    FetchRecord,
     FetchSummary,
     Parity,
+    ParityRecord,
     ParityState,
     SourceFile,
+    SourceFileRecord,
     SourceIndex,
+    SourceIndexRecord,
     Unit,
+    UnitRecord,
+    VerifyRecord,
     fetch,
     source,
     verify,
@@ -39,20 +46,28 @@ IngestError = _native.IngestError
 """Raised when a dataset cannot be fetched, built, read or verified."""
 
 __all__ = [
+    'BuildRecord',
     'DATASETS',
     'DimsRange',
     'FetchOutcome',
+    'FetchRecord',
     'FetchSummary',
     'FetchedFile',
+    'FetchedFileRecord',
     'IngestError',
     'Parity',
+    'ParityRecord',
     'ParityState',
     'PathStats',
     'Probe',
     'SourceFile',
+    'SourceFileRecord',
     'SourceIndex',
+    'SourceIndexRecord',
     'Unit',
+    'UnitRecord',
     'VariableProbe',
+    'VerifyRecord',
     'build',
     'fetch',
     'probe',

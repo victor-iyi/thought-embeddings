@@ -45,13 +45,13 @@ pub enum Mat73Error {
   #[error(transparent)]
   Hdf5(#[from] Hdf5Error),
   /// The file is HDF5 but its header is not a MAT v7.3 header.
-  #[error("not a MAT v7.3 file: header {header:?}")]
+  #[error("not a MAT v7.3 file: its header reads {header:?}")]
   NotMat73 {
     /// The header's first characters.
     header: String,
   },
   /// A value this reader does not decode (complex, sparse, an object, a function handle).
-  #[error("unsupported MATLAB value at {path}: {what}")]
+  #[error("this reader does not decode the MATLAB value at {path}: {what}")]
   Unsupported {
     /// The MATLAB path, such as `sentenceData(3).word(2).rawEEG{1}`.
     path: String,
@@ -59,7 +59,7 @@ pub enum Mat73Error {
     what: String,
   },
   /// A value whose HDF5 objects do not hold together as MATLAB writes them.
-  #[error("malformed MATLAB value at {path}: {what}")]
+  #[error("the MATLAB value at {path} is malformed: {what}")]
   Malformed {
     /// The MATLAB path.
     path: String,

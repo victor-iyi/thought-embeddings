@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="notebooks-results-title notebooks-results-desc">
+  <title id="notebooks-results-title">Reading results: a bundle becomes frames, frames become figures and predicates, and controls go back to Verdict</title>
+  <desc id="notebooks-results-desc">A schematic of five parts joined by arrows, animated in a calm loop of twelve seconds. A results bundle, a stack of files among them the report, the cards and the embeddings, feeds frames, a table. Frames feed figures, a small forest plot with a run's interval, a dashed chance line and orange floor ticks above a status strip, and predicates, four fixed rules: chance, required floors, the fixed-length arm and the length probe, which is not evaluable today. The bundle also feeds controls: a run's vectors shuffled within a subject and scored again by Verdict, whose needle stands at chance. What moves: a highlight lights the bundle, then frames, then figures and predicates together, then controls, with a pulse along each arrow as it passes on; then Verdict's needle swings and settles at chance, and the figure rests. No cell computes a score: every number in a figure is Verdict's.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .bar { fill: #eff2f5; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .chance { stroke: #8c959f; stroke-width: 1.2; stroke-dasharray: 3 3; }
+    .floor-tick { stroke: #bc4c00; stroke-width: 2.5; }
+    .zone { fill: none; stroke: #d1d9e0; stroke-width: 5; }
+    .needle { stroke: #1f2328; stroke-width: 2.2; stroke-linecap: round; }
+    .pivot { fill: #1f2328; }
+    .mark { fill: #eff2f5; stroke: #8c959f; }
+
+    .data-fill { fill: #0969da; }
+    .data-line { fill: none; stroke: #0969da; stroke-width: 2; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.eval { stroke: #1a7f37; }
+    .pulse { fill: #1a7f37; opacity: 0; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .bar { fill: #212830; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .chance { stroke: #656c76; }
+      .floor-tick { stroke: #db6d28; }
+      .zone { stroke: #3d444d; }
+      .needle { stroke: #f0f6fc; }
+      .pivot { fill: #f0f6fc; }
+      .mark { fill: #212830; stroke: #656c76; }
+      .data-fill { fill: #4493f8; }
+      .data-line { stroke: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .glow.eval { stroke: #3fb950; }
+      .pulse { fill: #3fb950; }
+    }
+
+    /* One loop of 12 s. Each part lights for 2 s, 18% apart: bundle, frames, figures with predicates, controls;
+       Verdict's needle then settles at chance (58-72%); 80% to 100% is the rest. */
+    .glow, .pulse { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .glow { animation-name: glow; }
+    .pulse.right { animation-name: right; }
+    .pulse.down { animation-name: down; }
+    .pulse.long { animation-name: long; }
+    .s0 { animation-delay: 0s; }
+    .s1 { animation-delay: -9.84s; }
+    .s2 { animation-delay: -7.68s; }
+    .s3 { animation-delay: -5.52s; }
+    @keyframes glow { 0% { opacity: 0; } 1.5% { opacity: 1; } 15% { opacity: 1; } 17% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes right {
+      0%, 14% { opacity: 0; transform: translateX(0); }
+      14.5% { opacity: 1; transform: translateX(0); }
+      17.5% { opacity: 1; transform: translateX(30px); }
+      18% { opacity: 0; transform: translateX(30px); }
+      18.5%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes down {
+      0%, 14% { opacity: 0; transform: translateY(0); }
+      14.5% { opacity: 1; transform: translateY(0); }
+      17.5% { opacity: 1; transform: translateY(24px); }
+      18% { opacity: 0; transform: translateY(24px); }
+      18.5%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes long {
+      0%, 14% { opacity: 0; transform: translateY(0); }
+      14.5% { opacity: 1; transform: translateY(0); }
+      17.5% { opacity: 1; transform: translateY(84px); }
+      18% { opacity: 0; transform: translateY(84px); }
+      18.5%, 100% { opacity: 0; transform: translateY(0); }
+    }
+
+    /* The control's score swings and settles at chance; it starts and ends at chance, so the loop has no jump. */
+    .settle { transform-origin: 218px 324px; animation: settle 12s ease-in-out infinite; }
+    @keyframes settle {
+      0%, 58% { transform: rotate(0deg); } 61% { transform: rotate(70deg); } 64% { transform: rotate(-22deg); }
+      67% { transform: rotate(10deg); } 70% { transform: rotate(-4deg); } 72%, 100% { transform: rotate(0deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="notebooks-results-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+  <text class="cap sans" x="30" y="32">READING RESULTS: A BUNDLE IN, VERDICT'S NUMBERS OUT</text>
+
+  <!-- 1. the results bundle: a stack of files -->
+  <rect class="card" x="30" y="52" width="190" height="160" rx="12"/>
+  <rect class="glow eval s0" x="30" y="52" width="190" height="160" rx="12"/>
+  <text class="ink sans name" x="46" y="76">results bundle</text>
+  <path class="sheet" d="M82 92 h50 l12 12 v58 h-62 Z"/>
+  <path class="sheet" d="M74 100 h50 l12 12 v58 h-62 Z"/>
+  <path class="sheet" d="M66 108 h50 l12 12 v58 h-62 Z"/>
+  <rect class="bar" x="74" y="130" width="40" height="5" rx="2.5"/>
+  <rect class="bar" x="74" y="142" width="46" height="5" rx="2.5"/>
+  <rect class="bar" x="74" y="154" width="32" height="5" rx="2.5"/>
+  <text class="sub sans small" x="46" y="200">report, cards, embeddings, …</text>
+
+  <!-- 2. frames: a table -->
+  <line class="wire" x1="220" y1="132" x2="252" y2="132" marker-end="url(#notebooks-results-arrow)"/>
+  <circle class="pulse right s0" cx="222" cy="132" r="3.5"/>
+  <rect class="card" x="254" y="52" width="180" height="160" rx="12"/>
+  <rect class="glow eval s1" x="254" y="52" width="180" height="160" rx="12"/>
+  <text class="ink sans name" x="270" y="76">frames</text>
+  <rect class="sheet" x="270" y="92" width="148" height="96" rx="3"/>
+  <rect class="data-tint" x="270" y="92" width="148" height="18" rx="3"/>
+  <line class="faint-line" x1="270" y1="136" x2="418" y2="136"/>
+  <line class="faint-line" x1="270" y1="162" x2="418" y2="162"/>
+  <line class="faint-line" x1="319" y1="92" x2="319" y2="188"/>
+  <line class="faint-line" x1="369" y1="92" x2="369" y2="188"/>
+
+  <!-- 3. figures -->
+  <line class="wire" x1="434" y1="132" x2="466" y2="132" marker-end="url(#notebooks-results-arrow)"/>
+  <circle class="pulse right s1" cx="436" cy="132" r="3.5"/>
+  <rect class="card" x="468" y="52" width="462" height="160" rx="12"/>
+  <rect class="glow eval s2" x="468" y="52" width="462" height="160" rx="12"/>
+  <text class="ink sans name" x="484" y="76">figures</text>
+  <line class="faint-line" x1="500" y1="150" x2="910" y2="150"/>
+  <line class="chance" x1="560" y1="92" x2="560" y2="150"/>
+  <text class="sub sans small" x="560" y="166" text-anchor="middle">chance</text>
+  <line class="floor-tick" x1="640" y1="110" x2="640" y2="128"/>
+  <line class="floor-tick" x1="680" y1="110" x2="680" y2="128"/>
+  <text class="sub sans small" x="660" y="102" text-anchor="middle">floors</text>
+  <line class="data-line" x1="740" y1="119" x2="860" y2="119"/>
+  <line class="data-line" x1="740" y1="113" x2="740" y2="125"/>
+  <line class="data-line" x1="860" y1="113" x2="860" y2="125"/>
+  <circle class="data-fill" cx="800" cy="119" r="5"/>
+  <text class="sub sans small" x="484" y="196">status strip</text>
+  <rect class="mark" x="560" y="186" width="44" height="14" rx="4"/>
+  <rect class="mark" x="610" y="186" width="44" height="14" rx="4"/>
+  <rect class="mark" x="660" y="186" width="44" height="14" rx="4"/>
+  <rect class="mark" x="710" y="186" width="44" height="14" rx="4"/>
+
+  <!-- 4. predicates -->
+  <path class="wire" d="M344 212 V300 H466" marker-end="url(#notebooks-results-arrow)"/>
+  <circle class="pulse long s1" cx="344" cy="214" r="3.5"/>
+  <rect class="card" x="468" y="238" width="462" height="120" rx="12"/>
+  <rect class="glow eval s2" x="468" y="238" width="462" height="120" rx="12"/>
+  <text class="ink sans name" x="484" y="262">predicates: four fixed rules</text>
+  <g class="sans small">
+    <rect class="bar" x="484" y="276" width="196" height="26" rx="4"/>
+    <text class="ink" x="494" y="293">chance</text>
+    <rect class="bar" x="688" y="276" width="226" height="26" rx="4"/>
+    <text class="ink" x="698" y="293">required floors</text>
+    <rect class="bar" x="484" y="310" width="196" height="26" rx="4"/>
+    <text class="ink" x="494" y="327">fixed-length arm</text>
+    <rect class="bar" x="688" y="310" width="226" height="26" rx="4"/>
+    <text class="ink" x="698" y="327">length probe</text>
+  </g>
+  <rect class="alert-tint" x="816" y="315" width="88" height="16" rx="8"/>
+  <text class="alert-tag mono tag" x="860" y="326" text-anchor="middle">not evaluable</text>
+
+  <!-- 5. controls -->
+  <line class="wire" x1="120" y1="212" x2="120" y2="236" marker-end="url(#notebooks-results-arrow)"/>
+  <circle class="pulse down s2" cx="120" cy="210" r="3.5"/>
+  <rect class="card" x="30" y="238" width="290" height="120" rx="12"/>
+  <rect class="glow eval s3" x="30" y="238" width="290" height="120" rx="12"/>
+  <text class="ink sans name" x="46" y="262">controls</text>
+  <g>
+    <rect class="data-tint" x="50" y="276" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="50" y="290" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="50" y="304" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="50" y="318" width="14" height="11" rx="2"/>
+    <rect class="data-fill" x="53" y="279" width="8" height="5" rx="1"/>
+    <rect class="data-fill" x="53" y="321" width="8" height="5" rx="1"/>
+    <path class="faint-line" d="M66 281 L114 309 M66 295 L114 323 M66 309 L114 281 M66 323 L114 295"/>
+    <rect class="data-tint" x="116" y="276" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="116" y="290" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="116" y="304" width="14" height="11" rx="2"/>
+    <rect class="data-tint" x="116" y="318" width="14" height="11" rx="2"/>
+    <rect class="data-fill" x="119" y="307" width="8" height="5" rx="1"/>
+    <rect class="data-fill" x="119" y="293" width="8" height="5" rx="1"/>
+  </g>
+  <line class="wire" x1="140" y1="303" x2="176" y2="303" marker-end="url(#notebooks-results-arrow)"/>
+  <path class="zone" d="M192 324 A26 26 0 0 1 244 324"/>
+  <line class="needle settle" x1="218" y1="324" x2="199" y2="307"/>
+  <circle class="pivot" cx="218" cy="324" r="3"/>
+  <text class="ink sans small" x="254" y="314">Verdict:</text>
+  <text class="sub sans small" x="254" y="329">chance</text>
+  <text class="sub sans small" x="46" y="348">shuffled within a subject</text>
+
+  <text class="sub sans small" x="30" y="386">No cell computes a score: every number in a figure is Verdict's.</text>
+</svg>

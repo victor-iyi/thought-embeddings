@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use the_ingest::testing::lower_text;
 use the_ingest::{Adapter, IngestError, Job, Lowering, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{FileEntry, Producer, producer};
 
 use super::demo::local;
@@ -34,8 +34,8 @@ impl Paired {
 }
 
 impl Adapter for Paired {
-  fn id(&self) -> &'static str {
-    "demo"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("demo") }
   }
 
   fn card(&self) -> DatasetCard {
@@ -98,8 +98,8 @@ pub(crate) struct Rewriting {
 }
 
 impl Adapter for Rewriting {
-  fn id(&self) -> &'static str {
-    "demo"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("demo") }
   }
 
   fn card(&self) -> DatasetCard {

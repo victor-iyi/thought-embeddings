@@ -6,7 +6,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use the_adapter::{Adapter, IngestError, Native};
-use the_ir::{Dataset, DatasetBuilder, DatasetIndex, IR_VERSION, Recording, RecordingScan};
+use the_ir::{Dataset, DatasetBuilder, DatasetId, DatasetIndex, IR_VERSION, IrError, Recording, RecordingScan};
 use the_store::{Artifact, Determinism, FileEntry, Key, Outcome, Recipe, Store, producer};
 
 use super::DATASET_KIND;
@@ -27,7 +27,7 @@ pub(super) fn publish_source(
   units: Vec<UnitRecord>,
 ) -> Result<(Key, SourceIndex), IngestError> {
   let mut index = SourceIndex {
-    dataset: adapter.id().to_owned(),
+    dataset: adapter.id().to_string(),
     native: adapter.native().map(|n| n.kind().to_owned()),
     verified: false,
     units,
@@ -256,7 +256,9 @@ pub(super) fn pinned_index_artifact(
   store: &Store,
   dataset: &str,
 ) -> Result<Option<(Artifact, DatasetIndex)>, IngestError> {
-  let Some(key) = store.pinned(&the_ir::dataset_pin(dataset))? else {
+  let dataset = DatasetId::try_from(dataset).map_err(IrError::from)?;
+
+  let Some(key) = store.pinned(&dataset.pin())? else {
     return Ok(None);
   };
 
@@ -292,7 +294,9 @@ pub(super) fn pinned_index_artifact(
 /// # }
 /// ```
 pub fn pinned_dataset(store: &Store, dataset: &str) -> Result<Option<(Key, Dataset)>, IngestError> {
-  Dataset::pinned(store, dataset).map_err(|error| match error {
+  let dataset = DatasetId::try_from(dataset).map_err(IrError::from)?;
+
+  Dataset::pinned(store, &dataset).map_err(|error| match error {
     the_ir::IrError::Lost { key, .. } => IngestError::LostIndex(key),
     the_ir::IrError::Store(error) => IngestError::Store(error),
     error => error.into(),

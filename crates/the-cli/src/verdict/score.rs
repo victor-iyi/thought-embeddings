@@ -7,8 +7,8 @@ use color_eyre::eyre::{Result, eyre};
 use serde::Serialize;
 use the::store::{Cancel, Store};
 use the::verdict::{
-  Cosine, FloorInputs, FloorSpec, GallerySpec, LosoSummary, ModelFit, Normalised, Npz, NpzReadings, Readings,
-  Scorecard, ScorecardRequest, ScoringContext, cached_scorecard, column_readings,
+  Cosine, FLOOR_FORMS, FloorInputs, FloorSpec, GallerySpec, LosoSummary, ModelFit, Normalised, Npz, NpzReadings,
+  Readings, Scorecard, ScorecardRequest, ScoringContext, cached_scorecard, column_readings,
 };
 
 use super::{Sampling, galleries, print, spec};
@@ -17,8 +17,8 @@ use crate::output::emit;
 /// The options of `the verdict score`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-  /// The archive of embeddings, in zte's extract format (`.npz`): one row per reading.
-  #[arg(long, value_name = "NPZ")]
+  /// The archive of embeddings (`.npz`: `embeddings` and the reading columns `the embed` writes): one row per reading.
+  #[arg(long, value_name = "FILE.npz")]
   embeddings: PathBuf,
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL (text galleries read `text_vectors`).
   #[arg(long, value_parser = spec::gallery, default_value = "cross-reader", value_name = "GALLERY")]
@@ -29,16 +29,15 @@ pub struct Args {
   /// Score each subject's readings in turn, then summarise the folds.
   #[arg(long)]
   loso: bool,
-  /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2, and
-  /// each signature when the archive has `word_pieces`].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR")]
+  /// The floors, comma-separated; the help text is [`floors_help`], built from [`FLOOR_FORMS`].
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..", help = floors_help())]
   floors: Vec<FloorSpec>,
   /// The subjects the encoder that made the archive was trained on, comma-separated; scoring a query of one of them is
   /// refused. Without this or `--trained-on-all-but-holdout` the model fit is printed as undeclared.
   #[arg(
     long,
     value_delimiter = ',',
-    value_name = "SUBJECT",
+    value_name = "SUBJECT,..",
     conflicts_with = "trained_on_all_but_holdout"
   )]
   trained_on: Vec<String>,
@@ -49,6 +48,19 @@ pub struct Args {
   /// How intervals are resampled.
   #[command(flatten)]
   sampling: Sampling,
+}
+
+/// The help of `--floors` for `the verdict score` and `the verdict floors`: the forms [`FloorSpec`] reads, taken
+/// from [`FLOOR_FORMS`], and the defaults.
+///
+/// # Examples
+///
+/// Private to the binary; `the_floors_help_names_every_form_and_the_position_default` in this file's tests shows it.
+pub(super) fn floors_help() -> String {
+  format!(
+    "The floors, comma-separated: {FLOOR_FORMS} [default: length at 0, 1 and 2, position, and each signature when the \
+     word pieces are known (an archive's `word_pieces`), leaving out any that a banded or text gallery makes vacuous]"
+  )
 }
 
 /// One scoring, as `--json` prints it.
@@ -78,12 +90,15 @@ struct Document {
 /// # Errors
 ///
 /// An error naming the subjects when `--holdout` names none of them.
-fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(String, Vec<usize>)>> {
-  let subject_rows = |subject: usize| -> Result<(String, Vec<usize>)> {
+///
+/// Note:
+///     The pooled set has no name (`None`), so a subject that is itself called `all` is still a held-out subject.
+fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(Option<String>, Vec<usize>)>> {
+  let subject_rows = |subject: usize| -> Result<(Option<String>, Vec<usize>)> {
     let name = readings.subjects()[subject].clone();
     let row = u32::try_from(subject)?;
 
-    Ok((name, readings.rows_of(row)))
+    Ok((Some(name), readings.rows_of(row)))
   };
 
   if args.loso {
@@ -105,7 +120,7 @@ fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(String, Vec<usize>)>>
 
       Ok(vec![subject_rows(subject)?])
     }
-    None => Ok(vec![("all".to_owned(), readings.all_rows())]),
+    None => Ok(vec![(None, readings.all_rows())]),
   }
 }
 
@@ -201,7 +216,7 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
   // One query set at a time: the ranking, each floor and each bootstrap already run on all cores, and a finished
   // scorecard is in the store, so a rerun of a stopped sweep does only the folds that are left.
   for (name, queries) in scopes {
-    let held_out = (name != "all").then_some(name.as_str());
+    let held_out = name.as_deref();
     let context = ScoringContext {
       model: model_fit(&readings, args, held_out)?,
       ..context.clone()
@@ -226,13 +241,13 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
     )?;
 
     if !json {
-      println!("queries: {name}");
+      println!("queries: {}", name.as_deref().unwrap_or("all"));
       println!("{}", cached.card);
       println!("{}", print::scorecard_line(&cached));
     }
 
     scored.push(Scored {
-      queries: name,
+      queries: name.unwrap_or_else(|| "all".to_owned()),
       scorecard: cached.card,
     });
   }
@@ -259,3 +274,6 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
 
   Ok(ExitCode::SUCCESS)
 }
+
+#[cfg(test)]
+mod tests;

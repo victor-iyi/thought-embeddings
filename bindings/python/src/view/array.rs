@@ -26,20 +26,6 @@ const NDARRAY: PyStaticExpr = PyStaticExpr::Attribute {
   attr: "NDArray",
 };
 
-/// `dict[str, object]`, in a type hint.
-const RECORD: PyStaticExpr = PyStaticExpr::Subscript {
-  value: &PyStaticExpr::Name { id: "dict" },
-  slice: &PyStaticExpr::Tuple {
-    elts: &[PyStaticExpr::Name { id: "str" }, PyStaticExpr::Name { id: "object" }],
-  },
-};
-
-/// `list[dict[str, object]]`, in a type hint.
-const RECORDS: PyStaticExpr = PyStaticExpr::Subscript {
-  value: &PyStaticExpr::Name { id: "list" },
-  slice: &RECORD,
-};
-
 /// A type a NumPy array can hold, by its buffer-protocol format code.
 pub(crate) trait Element: Copy + Send + Sync + 'static {
   /// The `struct` format code of the type, in native byte order.
@@ -79,36 +65,6 @@ impl<'py, T: Element> IntoPyObject<'py> for NdArray<'py, T> {
   type Error = Infallible;
 
   const OUTPUT_TYPE: PyStaticExpr = T::ARRAY;
-
-  fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
-    Ok(self.0)
-  }
-}
-
-/// A record (a serialised Rust value) as a `dict`, typed `dict[str, object]` in the stubs.
-pub(crate) struct Record<'py>(pub(crate) Bound<'py, PyAny>);
-
-impl<'py> IntoPyObject<'py> for Record<'py> {
-  type Target = PyAny;
-  type Output = Bound<'py, PyAny>;
-  type Error = Infallible;
-
-  const OUTPUT_TYPE: PyStaticExpr = RECORD;
-
-  fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
-    Ok(self.0)
-  }
-}
-
-/// Records as a `list` of `dict`s, typed `list[dict[str, object]]` in the stubs.
-pub(crate) struct Records<'py>(pub(crate) Bound<'py, PyAny>);
-
-impl<'py> IntoPyObject<'py> for Records<'py> {
-  type Target = PyAny;
-  type Output = Bound<'py, PyAny>;
-  type Error = Infallible;
-
-  const OUTPUT_TYPE: PyStaticExpr = RECORDS;
 
   fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
     Ok(self.0)
@@ -194,8 +150,6 @@ impl Exported {
       (1, 1)
     };
 
-    let itemsize = if format.is_null() { 1 } else { itemsize };
-
     // SAFETY: `view` is non-null and points to a `Py_buffer` CPython handed us to fill (see above). `obj` takes the
     // strong reference `slf` holds, which CPython releases when the buffer is released.
     unsafe {
@@ -257,6 +211,49 @@ where
     )));
   };
 
+  export(py, owner, data, &shape)
+}
+
+/// A read-only NumPy array over the slice `project` borrows from `owner`, without a copy, of exactly `shape`.
+///
+/// Unlike [`array`], no dimension is inferred, so a shape with a zero dimension anywhere keeps every other one.
+///
+/// # Errors
+///
+/// `project`'s error; `ValueError` if the product of `shape` is not the slice's length; whatever `numpy.asarray`
+/// raises.
+pub(crate) fn array_shaped<'py, O, T>(
+  py: Python<'py>,
+  owner: &Arc<O>,
+  project: impl for<'a> FnOnce(&'a O) -> PyResult<&'a [T]>,
+  shape: &[usize],
+) -> PyResult<NdArray<'py, T>>
+where
+  O: Send + Sync + 'static,
+  T: Element,
+{
+  let data = project(owner)?;
+
+  if shape.iter().try_fold(1_usize, |product, &dim| product.checked_mul(dim)) != Some(data.len()) {
+    return Err(PyValueError::new_err(format!(
+      "{} elements do not make an array of shape {shape:?}",
+      data.len()
+    )));
+  }
+
+  export(py, owner, data, shape)
+}
+
+/// `data`, which `owner` holds, as a read-only NumPy array of `shape` in C order.
+///
+/// # Errors
+///
+/// Whatever `numpy.asarray` raises.
+fn export<'py, O, T>(py: Python<'py>, owner: &Arc<O>, data: &[T], shape: &[usize]) -> PyResult<NdArray<'py, T>>
+where
+  O: Send + Sync + 'static,
+  T: Element,
+{
   let itemsize = std::mem::size_of::<T>();
   let mut strides = vec![0_isize; shape.len()];
   let mut stride = itemsize;

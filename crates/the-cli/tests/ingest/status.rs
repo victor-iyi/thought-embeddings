@@ -166,7 +166,7 @@ fn status_shows_a_dataset_whose_source_index_alone_is_pinned() -> TestResult {
 
   assert!(built.status.success(), "{}", text(&built.stderr));
 
-  Store::open(&store)?.unpin(&the::ingest::dataset_pin("zuco1"))?;
+  Store::open(&store)?.unpin(&the::ir::DatasetId::from_static("zuco1").pin())?;
 
   let status = json(&the(&store, &["--json", "ingest", "status"])?)?;
   assert_eq!(status[0]["dataset"], "zuco1");

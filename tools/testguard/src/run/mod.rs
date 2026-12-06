@@ -1,8 +1,13 @@
 //! `testguard run`: build, discover, skip what is cached, schedule under the memory budget, measure, judge, report.
 //! Each binary that passes is cached the moment it ends, and a binary past its time limit is killed by name.
+//! Examples are built once and run as jobs of the same scheduler.
 
+mod build;
+mod examples;
 mod job;
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -10,12 +15,14 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use crate::budgets::{Budgets, MIB, Os, Verdict, judge};
+use crate::budgets::{Budget, Budgets, MIB, Os, Verdict, judge};
 use crate::cache::{self, Cache};
-use crate::discover::{TestBinary, discover, split_arguments};
+use crate::discover::TestBinary;
 use crate::error::{GuardError, io_at};
+use crate::examples::Example;
+use crate::fsio::write_atomic;
 use crate::memory::usable_memory;
-use crate::report::{Entry, Outcome, Report};
+use crate::report::{Entry, Outcome, Report, Work};
 use crate::schedule::{Item, Scheduler};
 
 /// Everything `testguard run` is told.
@@ -32,7 +39,7 @@ pub struct Options {
   pub threads: Option<usize>,
   /// One kill limit, in seconds, for every binary, replacing the one derived from its time budget.
   pub timeout_secs: Option<u64>,
-  /// Fail before running anything when a discovered binary has no budget entry of its own.
+  /// Fail before running anything when a discovered binary, bench target or example has no budget entry of its own.
   pub require_budgets: bool,
   /// Where to write the JSON report.
   pub report: Option<PathBuf>,
@@ -42,14 +49,52 @@ pub struct Options {
   pub root: PathBuf,
   /// The `cargo test` arguments, then optionally `--` and the arguments for each test binary.
   pub cargo_arguments: Vec<String>,
+  /// The examples to run beside the test binaries, each from the workspace root `root` with its own arguments.
+  pub examples: Vec<Example>,
 }
 
-/// One binary to run, with what the run needs to know about it.
+/// One program to run, before its budget, threads and cache key are known.
+struct Run {
+  /// What the report calls it: the budget key, with `#2`, `#3` for a repeated example.
+  key: String,
+  /// The key its budget is filed under.
+  budget_key: String,
+  /// The executable.
+  program: PathBuf,
+  /// Its package, for `CARGO_PKG_NAME`.
+  package: String,
+  /// Its package's folder, for `CARGO_MANIFEST_DIR`.
+  manifest_dir: PathBuf,
+  /// The working directory.
+  directory: PathBuf,
+  /// Its arguments.
+  arguments: Vec<String>,
+  /// Whether it is a test harness: it pins libtest's threads and may be cached, which an example never is.
+  libtest: bool,
+}
+
+impl Run {
+  /// The run of a test binary: from its package's folder, with the arguments after the inner `--`.
+  fn of_test(binary: TestBinary, arguments: &[String]) -> Self {
+    Self {
+      key: binary.key(),
+      budget_key: binary.key(),
+      directory: binary.manifest_dir.clone(),
+      program: binary.executable,
+      package: binary.package,
+      manifest_dir: binary.manifest_dir,
+      arguments: arguments.to_vec(),
+      libtest: true,
+    }
+  }
+}
+
+/// One program to run, with what the run needs to know about it.
 struct Job {
-  /// The binary.
-  binary: TestBinary,
+  /// The program.
+  run: Run,
   /// Its budget.
-  budget: crate::budgets::Budget,
+  budget: Budget,
   /// The threads it runs with; 0 is unpinned.
   threads: usize,
   /// Whether its budget was measured on this operating system.
@@ -81,30 +126,14 @@ fn plan_threads(cores: usize) -> (usize, usize) {
 ///
 /// # Errors
 ///
-/// A [`GuardError`] if cargo fails to build, a file cannot be read or written, or (with `require_budgets`) a binary
-/// has no budget entry. A test that fails, times out or goes over budget is not an error: it is in the returned
-/// [`Report`].
+/// A [`GuardError`] if cargo fails to build, a file cannot be read or written, an example was asked for that the build
+/// did not make, or (with `require_budgets`) a binary or example has no budget entry. A test that fails, times out or
+/// goes over budget is not an error: it is in the returned [`Report`].
 pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
   let mut budgets = Budgets::load(&options.budgets)?;
-  let (cargo_arguments, binary_arguments) = split_arguments(&options.cargo_arguments);
+  let work = Cell::new(Work::default());
 
-  let discovery = discover(cargo_arguments)?;
-  let binaries = discovery.binaries;
-
-  if options.require_budgets {
-    let missing = budgets.missing(
-      binaries
-        .iter()
-        .map(TestBinary::key)
-        .collect::<Vec<_>>()
-        .iter()
-        .map(String::as_str),
-    );
-
-    if !missing.is_empty() {
-      return Err(GuardError::MissingBudgets { binaries: missing });
-    }
-  }
+  let build::Built { runs, programs, tree } = build::build(options, &budgets, &work)?;
 
   let cores = thread::available_parallelism().map_or(1, usize::from);
   let (max_running, fair_share) = plan_threads(cores);
@@ -112,23 +141,10 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
   let memory_bytes = usable_memory();
   let capacity = fraction_of(memory_bytes, options.memory_fraction);
 
-  // Rewriting the budgets needs a fresh measurement of every binary, so a cache hit would leave its entry stale.
-  let cache = if options.update_budgets {
-    None
-  } else {
-    open_cache(options, &discovery.programs)
-  };
+  let cache = tree.and_then(|tree| open_cache(options, &programs, tree));
 
   let os = Os::current();
-  let jobs = plan_jobs(
-    binaries,
-    &budgets,
-    os,
-    options,
-    fair_share,
-    cache.as_ref(),
-    binary_arguments,
-  )?;
+  let jobs = plan_jobs(runs, &budgets, os, options, fair_share, cache.as_ref())?;
 
   let mut entries = Vec::new();
   let mut waiting = Vec::new();
@@ -137,7 +153,7 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
     if let (Some(cache), Some(key)) = (&cache, &job.cache_key)
       && cache.store.contains(key)
     {
-      eprintln!("cached: {}", job.binary.key());
+      eprintln!("cached: {}", job.run.key);
       entries.push(entry(job, Outcome::Cached, Verdict::Within, 0.0, 0));
     } else {
       waiting.push(Item {
@@ -148,7 +164,10 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
     }
   }
 
-  let assemble = |entries: &[Entry]| report_of(entries, memory_bytes, max_running, options);
+  let assemble = |entries: &[Entry]| report_of(entries, memory_bytes, max_running, options, work.get());
+
+  // The largest measurement of each budget key: an example run twice is filed once, under the larger.
+  let mut measured_peaks: BTreeMap<String, (u64, f64)> = BTreeMap::new();
 
   // Each binary is judged, cached and written to the partial report the moment it ends, so a job that is cancelled or
   // timed out later still keeps what finished.
@@ -167,13 +186,16 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
 
     if outcome == Outcome::Passed {
       if options.update_budgets {
-        budgets.record(&job.binary.key(), measured.max_rss_bytes, measured.wall_secs, os);
+        let peak = measured_peaks.entry(job.run.budget_key.clone()).or_default();
+
+        peak.0 = peak.0.max(measured.max_rss_bytes);
+        peak.1 = peak.1.max(measured.wall_secs);
       }
 
       if let (Some(cache), Some(key)) = (&cache, &job.cache_key)
         && verdict != Verdict::OverMemory
       {
-        cache.store.store(key, &job.binary.key())?;
+        cache.store.store(key, &job.run.key)?;
       }
     }
 
@@ -186,17 +208,13 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
     Ok(())
   };
 
-  execute_all(
-    &jobs,
-    waiting,
-    capacity,
-    max_running,
-    binary_arguments,
-    guard,
-    on_finished,
-  )?;
+  execute_all(&jobs, waiting, capacity, max_running, guard, &work, on_finished)?;
 
   if options.update_budgets {
+    for (key, (rss_bytes, wall_secs)) in &measured_peaks {
+      budgets.record(key, *rss_bytes, *wall_secs, os);
+    }
+
     write_budgets(&options.budgets, &budgets)?;
   }
 
@@ -210,7 +228,7 @@ pub fn run(options: &Options, guard: &Path) -> Result<Report, GuardError> {
 }
 
 /// The report of `entries`, sorted by key.
-fn report_of(entries: &[Entry], memory_bytes: u64, max_running: usize, options: &Options) -> Report {
+fn report_of(entries: &[Entry], memory_bytes: u64, max_running: usize, options: &Options, work: Work) -> Report {
   let mut sorted = entries.to_vec();
 
   sorted.sort_by(|a, b| a.key.cmp(&b.key));
@@ -221,32 +239,39 @@ fn report_of(entries: &[Entry], memory_bytes: u64, max_running: usize, options: 
     max_running,
     update_budgets: options.update_budgets,
     entries: sorted,
+    work,
   }
 }
 
-/// One [`Job`] per binary: its budget, threads, kill limit and cache key.
+/// One [`Job`] per run: its budget, threads, kill limit and cache key.
 fn plan_jobs(
-  binaries: Vec<TestBinary>,
+  runs: Vec<Run>,
   budgets: &Budgets,
   os: Os,
   options: &Options,
   fair_share: usize,
   cache: Option<&RunCache>,
-  binary_arguments: &[String],
 ) -> Result<Vec<Job>, GuardError> {
-  // Each key reads one executable; the reads run in parallel and come back in the order of the binaries.
+  // Each key reads one executable; the reads run in parallel and come back in the order of the runs. An example is
+  // never cached.
   let keys: Vec<Option<String>> = match cache {
-    Some(cache) => binaries
+    Some(cache) => runs
       .par_iter()
-      .map(|binary| cache.key_for(binary, binary_arguments).map(Some))
+      .map(|run| {
+        if run.libtest {
+          cache.key_for(&run.program, &run.arguments)
+        } else {
+          Ok(None)
+        }
+      })
       .collect::<Result<_, _>>()?,
-    None => vec![None; binaries.len()],
+    None => vec![None; runs.len()],
   };
 
   let mut jobs = Vec::new();
 
-  for (binary, cache_key) in binaries.into_iter().zip(keys) {
-    let resolved = budgets.resolve(&binary.key(), os);
+  for (run, cache_key) in runs.into_iter().zip(keys) {
+    let resolved = budgets.resolve(&run.budget_key, os);
     let budget = resolved.budget;
     let threads = options.threads.or(budget.threads).unwrap_or(fair_share);
     let limit = options
@@ -254,7 +279,7 @@ fn plan_jobs(
       .map_or_else(|| job::kill_limit(budget.wall_secs), Duration::from_secs);
 
     jobs.push(Job {
-      binary,
+      run,
       budget,
       threads,
       calibrated: resolved.calibrated,
@@ -266,14 +291,14 @@ fn plan_jobs(
   Ok(jobs)
 }
 
-/// Runs the waiting binaries under the scheduler, calling `on_finished` with each one's job index and result as it ends.
+/// Runs the waiting jobs under the scheduler, calling `on_finished` with each one's job index and result as it ends.
 fn execute_all(
   jobs: &[Job],
   waiting: Vec<Item>,
   capacity: u64,
   max_running: usize,
-  binary_arguments: &[String],
   guard: &Path,
+  work: &Cell<Work>,
   mut on_finished: impl FnMut(usize, job::JobResult) -> Result<(), GuardError>,
 ) -> Result<(), GuardError> {
   let mut scheduler = Scheduler::new(waiting, capacity, max_running);
@@ -286,10 +311,28 @@ fn execute_all(
         let sender = sender.clone();
         let job = &jobs[item.index];
 
-        eprintln!("start: {} (killed after {} s)", job.binary.key(), job.limit.as_secs());
+        eprintln!("start: {} (killed after {} s)", job.run.key, job.limit.as_secs());
+
+        if !job.run.libtest {
+          let mut counted = work.get();
+
+          counted.examples += 1;
+          work.set(counted);
+        }
 
         scope.spawn(move || {
-          let result = job::execute(guard, &job.binary, binary_arguments, job.threads, job.limit);
+          let launch = job::Launch {
+            key: &job.run.key,
+            program: &job.run.program,
+            arguments: &job.run.arguments,
+            directory: &job.run.directory,
+            manifest_dir: &job.run.manifest_dir,
+            package: &job.run.package,
+            threads: job.threads,
+            libtest: job.run.libtest,
+          };
+
+          let result = job::execute(guard, &launch, job.limit);
 
           // The receiver outlives every thread of this scope.
           drop(sender.send((item, result)));
@@ -312,14 +355,14 @@ fn execute_all(
   })
 }
 
-/// Prints one line for a finished binary, and its whole output when it failed.
+/// Prints one line for a finished job, and its whole output when it failed.
 fn announce(job: &Job, result: &job::JobResult) {
   let measured = &result.measured;
 
   if measured.success() {
     eprintln!(
       "ok: {} in {:.1} s, peak {:.0} MiB",
-      job.binary.key(),
+      job.run.key,
       measured.wall_secs,
       mib(measured.max_rss_bytes)
     );
@@ -327,7 +370,7 @@ fn announce(job: &Job, result: &job::JobResult) {
     eprintln!(
       "{}: {} ({:?}, signal {:?})",
       if result.timed_out { "TIMEOUT" } else { "FAILED" },
-      job.binary.key(),
+      job.run.key,
       measured.exit_code,
       measured.signal
     );
@@ -338,7 +381,7 @@ fn announce(job: &Job, result: &job::JobResult) {
 /// The entry of a finished or skipped job.
 fn entry(job: &Job, outcome: Outcome, verdict: Verdict, wall_secs: f64, max_rss_bytes: u64) -> Entry {
   Entry {
-    key: job.binary.key(),
+    key: job.run.key.clone(),
     outcome,
     verdict,
     wall_secs,
@@ -361,17 +404,16 @@ fn write_budgets(path: &Path, budgets: &Budgets) -> Result<(), GuardError> {
     message,
   })?;
 
-  std::fs::write(path, text).map_err(io_at(path.display()))
+  write_atomic(path, text)
 }
 
-/// The cache and the digests of the tracked tree and of the programs the build made; `None` (with a note) if there is
-/// no cache, no repository, or a program cannot be read.
-fn open_cache(options: &Options, programs: &[PathBuf]) -> Option<RunCache> {
+/// The cache and the digests of the tracked tree (already computed as `tree`) and of the programs the builds made;
+/// `None` (with a note) if there is no cache, no repository, or a program cannot be read.
+fn open_cache(options: &Options, programs: &[PathBuf], tree: Result<blake3::Hash, GuardError>) -> Option<RunCache> {
   let dir = options.cache.as_ref()?;
 
   let opened = Cache::open(dir).and_then(|store| {
-    let files = cache::tracked_files(&options.root)?;
-    let tree = cache::tree_digest(&options.root, &files)?;
+    let tree = cache::with_dotenv(&options.root, &tree?);
     let programs = cache::programs_digest(programs)?;
 
     Ok(RunCache { store, tree, programs })
@@ -398,11 +440,16 @@ struct RunCache {
 }
 
 impl RunCache {
-  /// The key of `binary` run with `arguments` in this process's environment.
-  fn key_for(&self, binary: &TestBinary, arguments: &[String]) -> Result<String, GuardError> {
+  /// The key of the test binary at `executable` run with `arguments` in this process's environment; `None` when the
+  /// run reads data no key covers, so it is never cached.
+  fn key_for(&self, executable: &Path, arguments: &[String]) -> Result<Option<String>, GuardError> {
+    if cache::reads_untracked_data(arguments) {
+      return Ok(None);
+    }
+
     let environment = cache::relevant_environment(std::env::vars());
 
-    cache::key(&binary.executable, &self.programs, arguments, &environment, &self.tree)
+    cache::key(executable, &self.programs, arguments, &environment, &self.tree).map(Some)
   }
 }
 

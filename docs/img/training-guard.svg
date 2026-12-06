@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="training-guard-title training-guard-desc">
+  <title id="training-guard-title">Who may read which subject: held-out units are refused by the TrainFrame and wait for a finished run</title>
+  <desc id="training-guard-desc">An animated loop of twelve seconds. On the left, one fold as a grid of six subjects by eight units, coloured and named by role: three train subjects (green), two validation subjects (blue), and the held-out subject, six test units (red) and two calibration units (amber). In the top lane, units flow right through a gate named TrainFrame to the sampler, the feed and selection: train and validation units pass, a held-out unit hits the gate, a red cross and the word refused appear, and it bounces back. In the bottom lane the held-out units wait at a locked door named HeldOutFrame. On the right a timeline: train, select, record published, held-out report. A marker walks down it; when the record is published the padlock opens and one held-out unit goes through to the report, made once.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .rail { fill: none; stroke: #d1d9e0; stroke-width: 2; }
+    .head { fill: #8c959f; }
+    .lane { fill: none; stroke: #d1d9e0; stroke-width: 1; stroke-dasharray: 2 4; }
+
+    .train { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.5; }
+    .bracket { fill: none; stroke: #d1d9e0; stroke-width: 1.5; }
+    .valid { fill: #ddf4ff; stroke: #0969da; }
+    .data-tag, .data-fill { fill: #0969da; }
+    .test { fill: #ffebe9; stroke: #cf222e; stroke-width: 1.5; }
+    .calib { fill: #fff8c5; stroke: #bf8700; }
+    .train-tag { fill: #9a6700; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .gate { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.5; }
+    .door { fill: #ffebe9; stroke: #cf222e; stroke-width: 1.5; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 2.5; stroke-linecap: round; }
+    .lock { fill: #cf222e; }
+    .shackle { fill: none; stroke: #cf222e; stroke-width: 2.5; }
+    .marker { fill: #1f2328; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .rail { stroke: #3d444d; }
+      .head { fill: #656c76; }
+      .lane { stroke: #3d444d; }
+      .train { fill: #12261e; stroke: #3fb950; }
+      .bracket { stroke: #3d444d; }
+      .valid { fill: #121d2f; stroke: #4493f8; }
+      .data-tag, .data-fill { fill: #4493f8; }
+      .test { fill: #25171c; stroke: #f85149; }
+      .calib { fill: #272115; stroke: #d29922; }
+      .train-tag { fill: #d29922; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .gate { fill: #12261e; stroke: #3fb950; }
+      .door { fill: #25171c; stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .alert-line { stroke: #f85149; }
+      .lock { fill: #f85149; }
+      .shackle { stroke: #f85149; }
+      .marker { fill: #f0f6fc; }
+    }
+
+    /* One loop of 12 s. 0 s to 7 s: training reads through the TrainFrame; green units pass, red ones bounce.
+       7.8 s: the record is published and the padlock opens. 8.8 s to 10.3 s: one held-out unit reaches the report.
+       11 s to 12 s: everything returns to the start. */
+    .go, .bounce, .cross, .release, .walk, .unlock { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .go, .bounce, .release { opacity: 0; }
+    .go { animation-name: go; }
+    .bounce { animation-name: bounce; }
+    .cross { animation-name: cross; }
+    .release { animation-name: release; }
+    .walk { animation-name: walk; }
+    .unlock { animation-name: unlock; }
+    .t1 { animation-delay: -11.5s; } .t2 { animation-delay: -9.7s; } .t3 { animation-delay: -7.9s; }
+    .t4 { animation-delay: -10.8s; }
+    @keyframes go {
+      0% { opacity: 0; transform: translateX(0); } 2% { opacity: 1; transform: translateX(0); }
+      20% { opacity: 1; transform: translateX(166px); } 22% { opacity: 0; transform: translateX(166px); } 23%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes bounce {
+      0% { opacity: 0; transform: translateX(0); } 2% { opacity: 1; transform: translateX(0); }
+      10% { opacity: 1; transform: translateX(38px); } 16% { opacity: 1; transform: translateX(4px); }
+      18% { opacity: 0; transform: translateX(4px); } 19%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes cross { 0%, 9% { opacity: 0; } 10%, 22% { opacity: 1; } 25%, 100% { opacity: 0; } }
+    @keyframes release {
+      0%, 72% { opacity: 0; transform: translateX(0); } 73% { opacity: 1; transform: translateX(0); }
+      86% { opacity: 1; transform: translateX(132px); } 92% { opacity: 1; transform: translateX(132px); }
+      95% { opacity: 0; transform: translateX(132px); } 96%, 100% { opacity: 0; transform: translateX(0); }
+    }
+    @keyframes walk {
+      0% { transform: translateY(0); } 50% { transform: translateY(0); } 58% { transform: translateY(66px); }
+      65% { transform: translateY(132px); } 74%, 92% { transform: translateY(198px); } 100% { transform: translateY(0); }
+    }
+    /* The still frame shows the padlock shut: the door opens only for the loop's finished run. */
+    @keyframes unlock { 0%, 64% { transform: translateY(0); } 66%, 92% { transform: translateY(-6px); } 95%, 100% { transform: translateY(0); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="training-guard-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="419" rx="14"/>
+  <text class="cap sans" x="30" y="40">ONE FOLD: SUBJECTS × UNITS</text>
+  <text class="cap sans" x="700" y="40">IN TIME</text>
+
+  <!-- the fold, its roles named -->
+  <path class="bracket" d="M100 72 V136 M100 144 V184 M100 192 V208"/>
+  <text class="eval-tag sans name" x="92" y="108" text-anchor="end">train</text>
+  <text class="data-tag sans name" x="92" y="168" text-anchor="end">validation</text>
+  <text class="alert-tag sans name" x="92" y="205" text-anchor="end">held out</text>
+  <rect class="train" x="110" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="130" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="150" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="170" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="190" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="210" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="230" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="250" y="72" width="16" height="16" rx="3"/>
+  <rect class="train" x="110" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="130" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="150" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="170" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="190" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="210" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="230" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="250" y="96" width="16" height="16" rx="3"/>
+  <rect class="train" x="110" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="130" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="150" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="170" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="190" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="210" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="230" y="120" width="16" height="16" rx="3"/>
+  <rect class="train" x="250" y="120" width="16" height="16" rx="3"/>
+  <rect class="valid" x="110" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="130" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="150" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="170" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="190" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="210" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="230" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="250" y="144" width="16" height="16" rx="3"/>
+  <rect class="valid" x="110" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="130" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="150" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="170" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="190" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="210" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="230" y="168" width="16" height="16" rx="3"/>
+  <rect class="valid" x="250" y="168" width="16" height="16" rx="3"/>
+  <rect class="test" x="110" y="192" width="16" height="16" rx="3"/>
+  <rect class="test" x="130" y="192" width="16" height="16" rx="3"/>
+  <rect class="test" x="150" y="192" width="16" height="16" rx="3"/>
+  <rect class="test" x="170" y="192" width="16" height="16" rx="3"/>
+  <rect class="test" x="190" y="192" width="16" height="16" rx="3"/>
+  <rect class="test" x="210" y="192" width="16" height="16" rx="3"/>
+  <rect class="calib" x="230" y="192" width="16" height="16" rx="3"/>
+  <rect class="calib" x="250" y="192" width="16" height="16" rx="3"/>
+  <text class="alert-tag sans small" x="168" y="226" text-anchor="middle">test</text>
+  <text class="train-tag sans small" x="240" y="226" text-anchor="middle">calibration</text>
+
+  <!-- top lane: training reads through a TrainFrame -->
+  <path class="lane" d="M276 80 H440 M276 128 H440 M276 152 H440 M276 200 H318"/>
+  <rect class="gate" x="322" y="60" width="16" height="156" rx="4"/>
+  <text class="eval-tag mono name" x="330" y="54" text-anchor="middle">TrainFrame</text>
+  <circle class="eval-fill go t1" cx="278" cy="80" r="7"/>
+  <circle class="eval-fill go t2" cx="278" cy="128" r="7"/>
+  <circle class="data-fill go t3" cx="278" cy="152" r="7"/>
+  <circle class="alert-fill bounce t4" cx="278" cy="200" r="7"/>
+  <g class="cross t4">
+    <path class="alert-line" d="M344 190 l18 18 M362 190 l-18 18"/>
+    <text class="alert-tag sans tag" x="370" y="203">REFUSED</text>
+  </g>
+
+  <rect class="card" x="452" y="80" width="200" height="72" rx="10"/>
+  <text class="ink sans name" x="468" y="108">training reads</text>
+  <text class="sub sans small" x="468" y="132">the sampler, the feed, selection</text>
+
+  <!-- bottom lane: the held-out units wait for a finished run -->
+  <rect class="alert-tint" x="182" y="282" width="104" height="30" rx="6"/>
+  <text class="alert-tag sans name" x="234" y="302" text-anchor="middle">held-out units</text>
+  <path class="lane" d="M286 297 H440"/>
+  <rect class="door" x="322" y="264" width="16" height="66" rx="4"/>
+  <text class="alert-tag mono name" x="330" y="256" text-anchor="middle">HeldOutFrame</text>
+  <g transform="translate(352 276)">
+    <path class="shackle unlock" d="M3 0 V-5 a5 5 0 0 1 10 0 V0"/>
+    <rect class="lock" x="0" y="0" width="16" height="12" rx="2"/>
+  </g>
+  <circle class="alert-fill release" cx="296" cy="297" r="7"/>
+  <rect class="alert-tint" x="452" y="264" width="200" height="66" rx="10"/>
+  <text class="ink sans name" x="468" y="290">held-out report</text>
+  <text class="sub sans small" x="468" y="310">once, with the selected weights</text>
+  <text class="sub sans small" x="330" y="350" text-anchor="middle">opens only for a finished run</text>
+
+  <!-- the timeline -->
+  <line class="rail" x1="720" y1="84" x2="720" y2="282"/>
+  <circle class="eval-tint" cx="720" cy="84" r="7"/>
+  <circle class="valid" cx="720" cy="150" r="7"/>
+  <circle class="card" cx="720" cy="216" r="7"/>
+  <circle class="alert-tint" cx="720" cy="282" r="7"/>
+  <text class="ink sans name" x="738" y="88">train</text>
+  <text class="ink sans name" x="738" y="154">select</text>
+  <text class="ink sans name" x="738" y="220">record published</text>
+  <text class="ink sans name" x="738" y="286">held-out report</text>
+  <text class="sub sans small" x="738" y="302">in the slot's tail, or the host</text>
+  <path class="marker walk" d="M700 78 L710 84 L700 90 Z"/>
+
+  <text class="ink sans small" x="30" y="396">A TrainFrame lists only train and validation units, and gives a held-out unit no epochs.</text>
+</svg>

@@ -123,8 +123,9 @@ impl Default for LabelPermutation {
 ///
 /// The observed statistic is the fraction of items whose nearest neighbour (cosine on unit rows, zero rows left at
 /// zero, itself excluded, the first maximum winning, NaN never a neighbour) shares its group. Neighbours are found
-/// once; each permutation shuffles the group labels against them. The reference implementation's semantics, with
-/// this crate's RNG.
+/// once; each permutation shuffles the group labels against them. Above [`LabelPermutation::max_n`] items a seeded
+/// subsample is tested instead, sorted back into row order; [`LabelPermutation::permutations`] label shuffles (500 by
+/// default) each draw from their own stream, and the p-value counts the shuffles that reach the observed agreement.
 ///
 /// # Errors
 ///

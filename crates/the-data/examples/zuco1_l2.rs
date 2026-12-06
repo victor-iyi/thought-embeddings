@@ -59,7 +59,7 @@ fn main() -> Result<()> {
   };
 
   // 1. Parse the file into an L2 artifact. The report counts what the parse kept.
-  let work = common::scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let dir = work.path().join("l2");
   let started = Instant::now();
 
@@ -139,7 +139,7 @@ fn main() -> Result<()> {
   );
 
   for (pattern, entry) in &digest {
-    println!("   {pattern:<44} {:>8}  {}", entry.count, &entry.blake3[..16]);
+    println!("   {pattern:<44} {:>8}  {}", entry.count, &entry.blake3.to_hex()[..16]);
   }
 
   Ok(())
@@ -255,7 +255,7 @@ fn value_tree(l2: &L2File) -> Result<Vec<String>> {
       .unwrap_or_default();
 
     let name = &pattern[split(pattern).1..];
-    let text = text.map(|t| format!("  {:?}", short(&t))).unwrap_or_default();
+    let text = text.map_or_default(|t| format!("  {:?}", short(&t)));
     lines.push(format!("{:indent$}{name}: {count}{text}", "", indent = 2 * depth));
 
     stack.extend(below(pattern, depth + 1));

@@ -7,6 +7,7 @@ use the_store::{Dtype, FileEntry, Npy};
 
 use super::{RecordingWriter, StreamWriter};
 use crate::error::IrError;
+use crate::ids::StreamName;
 use crate::layout::{self, NONE, StreamKind, span};
 use crate::montage::Montage;
 use crate::recording::event::{PartId, SpanId, StreamId};
@@ -57,9 +58,12 @@ impl RecordingWriter {
     let channels = montage.channels.len();
     check_stream(&self.dir, name, taken, rate_hz, channels)?;
 
+    // Checked just above, so this conversion cannot refuse it.
+    let name = StreamName::try_from(name)?;
+
     self.streams.push(StreamWriter {
       meta: StreamMeta {
-        name: name.to_owned(),
+        name,
         kind,
         rate_hz,
         rate_source: rate_source.to_owned(),

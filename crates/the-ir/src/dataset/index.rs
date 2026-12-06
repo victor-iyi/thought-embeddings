@@ -9,6 +9,7 @@ use the_store::Key;
 use super::capability::{Capability, Requirement};
 use crate::card::DatasetCard;
 use crate::error::IrError;
+use crate::ids::{StreamName, SubjectId, TaskId};
 use crate::json::read_json;
 use crate::layout::{DATASET_JSON, IR_VERSION, StreamKind};
 use crate::recording::RecordingId;
@@ -20,7 +21,7 @@ use crate::text::{Level, TextTable};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamSummary {
   /// The stream's name.
-  pub name: String,
+  pub name: StreamName,
   /// What it carries.
   pub kind: StreamKind,
   /// Samples per second.
@@ -94,9 +95,9 @@ pub struct DatasetIndex {
   /// The recordings, sorted by subject, session, task and run.
   pub recordings: Vec<RecordingEntry>,
   /// Subjects with neural samples for some event, sorted; aggregate recordings add none.
-  pub subjects: Vec<String>,
+  pub subjects: Vec<SubjectId>,
   /// Tasks of every recording, sorted.
-  pub tasks: Vec<String>,
+  pub tasks: Vec<TaskId>,
   /// What the data allows, computed from the contents, sorted.
   pub capabilities: Vec<Capability>,
   /// Distinct texts by [`Level::name`]; levels without texts are absent.

@@ -10,15 +10,17 @@ use the::verdict::{LosoSummary, MetricName, Scorecard};
 use super::record::{dict, json};
 use super::records::PyMetric;
 use super::spreads::PyLosoSummary;
+use super::{LosoHint, ScorecardHint};
 use super::{metric_name, parse_metric};
-use crate::view::{NdArray, Record, array};
+use crate::convert::quoted;
+use crate::view::{NdArray, Typed, array};
 
 /// The metrics of one scoring on one gallery, each with its floors, and the per-query values behind them.
 ///
 /// Printing it prints every metric with its interval, chance level, binomial tail, basis and floors. It is immutable.
 ///
 /// Example:
-///     >>> card = verdict.score(embeddings, holdout='ZAB')
+///     >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB')
 ///     >>> card['top-1'].basis.queries.scored > 0
 ///     True
 #[pyclass(name = "Scorecard", module = "thought_embeddings.verdict", frozen, eq)]
@@ -43,7 +45,11 @@ impl PyScorecard {
           .map(|metric| metric_name(metric.name))
           .collect();
 
-        PyKeyError::new_err(format!("no metric {name:?}; this scorecard holds {}", names.join(", ")))
+        PyKeyError::new_err(format!(
+          "no metric {}; this scorecard holds {}",
+          quoted(name),
+          names.join(", ")
+        ))
       })
   }
 
@@ -133,8 +139,15 @@ impl PyScorecard {
       .position(|&known| known == k)
       .ok_or_else(|| {
         PyKeyError::new_err(format!(
-          "no cut-off {k}; this scorecard holds {:?}",
-          self.inner.per_query.ks
+          "no cut-off k={k}; this scorecard holds k = {}",
+          self
+            .inner
+            .per_query
+            .ks
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
         ))
       })?;
 
@@ -186,7 +199,12 @@ impl PyScorecard {
   ///
   /// Returns:
   ///     The fields; a number that is not finite is None.
-  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
+  ///
+  /// Example:
+  ///     >>> record = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB').to_dict()
+  ///     >>> sorted(record), record['metrics'][0]['name']
+  ///     (['bits', 'metrics', 'per_query'], {'k': 1, 'metric': 'top'})
+  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, ScorecardHint>> {
     dict(py, &*self.inner)
   }
 
@@ -201,6 +219,18 @@ impl PyScorecard {
   fn to_json(&self, indent: Option<usize>) -> PyResult<String> {
     json(&*self.inner, indent)
   }
+
+  /// The scorecard as HTML for a notebook: every metric as the dashboard's score bar.
+  ///
+  /// The bars are drawn by the dashboard's own component, with its refusals; the printed card is there for a viewer
+  /// that runs no script.
+  ///
+  /// Returns:
+  ///     The HTML.
+  #[pyo3(name = "_repr_html_")]
+  fn repr_html(&self) -> String {
+    crate::dash::html::scorecard(&self.inner)
+  }
 }
 
 /// A leave-one-subject-out sweep: one scorecard per held-out subject and their summary.
@@ -208,7 +238,7 @@ impl PyScorecard {
 /// Indexing by subject gives that fold's scorecard; `summary` is the spread over folds.
 ///
 /// Example:
-///     >>> sweep = verdict.loso(embeddings)
+///     >>> sweep = verdict.loso(embeddings, trained_on='undeclared')
 ///     >>> sorted(sweep.subjects) == sorted(embeddings.readings.subjects)
 ///     True
 #[pyclass(name = "Loso", module = "thought_embeddings.verdict", frozen, eq)]
@@ -275,7 +305,7 @@ impl PyLoso {
 
       return at
         .map(card)
-        .ok_or_else(|| PyIndexError::new_err(format!("fold {position} of {count}")));
+        .ok_or_else(|| PyIndexError::new_err(crate::error::out_of_range("fold", position, count)));
     }
 
     let name: String = fold.extract().map_err(|_| {
@@ -297,7 +327,8 @@ impl PyLoso {
         let subjects: Vec<&str> = self.folds.iter().map(|(subject, _)| subject.as_str()).collect();
 
         PyKeyError::new_err(format!(
-          "no fold holds out {name:?}; the folds hold out {}",
+          "no fold holds out {}; the folds hold out {}",
+          quoted(&name),
           subjects.join(", ")
         ))
       })
@@ -319,7 +350,12 @@ impl PyLoso {
   ///
   /// Returns:
   ///     The fields; a number that is not finite is None.
-  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
+  ///
+  /// Example:
+  ///     >>> record = verdict.loso(embeddings, trained_on='undeclared').to_dict()
+  ///     >>> sorted(record), sorted(record['folds'][0])
+  ///     (['folds', 'summary'], ['scorecard', 'subject'])
+  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, LosoHint>> {
     dict(py, &self.document())
   }
 

@@ -19,13 +19,6 @@ pub(super) const CHUNK: usize = 1 << 20;
 /// The stretch of a download hashed as one BLAKE3 subtree, in bytes; a saved state covers a whole number of them.
 pub(super) const BLOCK: u64 = 1 << 20;
 
-// Measured on 1 GiB in 1 MiB pieces (release, 10-core Mac under a load average near 20, six rounds): BLAKE3 then
-// SHA-256 took 1.31-2.00 s, the two side by side 0.81-1.49 s. A join costs more than hashing a few KiB, so small
-// pieces (a slow link, the end of a file) stay on one core. Inside a fetch every thread of the pool is a download, so
-// the second hash runs on another core only while one of them waits for nothing.
-/// The smallest piece whose two hashes run side by side.
-pub(super) const JOIN_HASHES: usize = 256 << 10;
-
 /// The format of a saved state; a state of another format is not used.
 const SAVED_VERSION: u32 = 1;
 
@@ -186,7 +179,9 @@ impl Hashes {
     }
   }
 
-  /// Feeds `data` to both hashes, side by side on two cores when a piece is large enough to pay for it.
+  // One after the other on the calling thread: a caller holds a hashing permit around this, and a permit holder may
+  // wait for nothing, a second core included. Downloads side by side keep the cores busy.
+  /// Feeds `data` to both hashes, BLAKE3 then SHA-256, block by block.
   pub(super) fn update(&mut self, mut data: &[u8]) {
     while !data.is_empty() {
       // A byte follows the full block: it is closed, and the hashes as they are now can be saved.
@@ -198,13 +193,8 @@ impl Hashes {
       let room = usize::try_from(self.blake3.room()).unwrap_or(usize::MAX);
       let (piece, rest) = data.split_at(data.len().min(room));
 
-      if piece.len() >= JOIN_HASHES {
-        let (blake3, sha256) = (&mut self.blake3, &mut self.sha256);
-        rayon::join(|| blake3.feed(piece), || sha256.update(piece));
-      } else {
-        self.blake3.feed(piece);
-        self.sha256.update(piece);
-      }
+      self.blake3.feed(piece);
+      self.sha256.update(piece);
 
       self.bytes += piece.len() as u64;
       data = rest;
@@ -263,8 +253,15 @@ impl Hashes {
   }
 }
 
-/// `bytes` as lowercase hexadecimal, two digits per byte.
-pub(crate) fn hex(bytes: &[u8]) -> String {
+/// `bytes` as lowercase hexadecimal, two digits per byte: how a digest is written beside a published checksum.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(the_ingest::fetch::hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+/// ```
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
   use std::fmt::Write as _;
 
   bytes

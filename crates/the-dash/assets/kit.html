@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en" class="kit" data-mode="production">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Component kit · thought-embeddings</title>
+    <link rel="stylesheet" href="vendor/uPlot.min.css">
+    <link rel="stylesheet" href="styles/tokens.css">
+    <link rel="stylesheet" href="styles/base.css">
+    <link rel="stylesheet" href="styles/shell.css">
+    <link rel="stylesheet" href="styles/parts/controls.css">
+    <link rel="stylesheet" href="styles/parts/chips.css">
+    <link rel="stylesheet" href="styles/parts/scores.css">
+    <link rel="stylesheet" href="styles/parts/tables.css">
+    <link rel="stylesheet" href="styles/parts/cards.css">
+    <link rel="stylesheet" href="styles/parts/forms.css">
+    <link rel="stylesheet" href="styles/parts/ops.css">
+    <link rel="stylesheet" href="styles/pages.css">
+    <!-- Styles only this page uses, so the dashboard's pages never load them. -->
+    <style>
+      .kit main.main {
+        max-width: 1180px;
+        margin: 0 auto;
+      }
+
+      .kit main > section {
+        margin-bottom: 26px;
+      }
+
+      .kit main > section > h2 {
+        margin-bottom: 4px;
+      }
+
+      .kit main > section > p {
+        margin-bottom: 10px;
+        color: var(--text-muted);
+      }
+
+      .kit .swatches {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 8px;
+      }
+
+      .kit .swatch {
+        display: grid;
+        grid-template-columns: 28px 1fr;
+        gap: 2px 8px;
+        align-items: center;
+        padding: 8px;
+        border: 1px solid var(--rule);
+        border-radius: var(--radius-small);
+        background: var(--surface);
+        font-size: 12px;
+      }
+
+      .kit .swatch i {
+        grid-row: span 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+      }
+
+      .kit .label {
+        min-width: 140px;
+        color: var(--text-muted);
+        font-size: 12px;
+      }
+
+      .kit .mx-demo {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+        gap: 8px;
+      }
+
+      .kit .brand-inline .mark {
+        display: inline-grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        background: var(--role-model);
+        color: var(--surface);
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .kit .topbar {
+        flex-wrap: wrap;
+        min-height: var(--bar);
+        padding-top: 6px;
+        padding-bottom: 6px;
+      }
+
+      html.greyscale body {
+        filter: grayscale(1);
+      }
+    </style>
+    <script src="vendor/uPlot.iife.min.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand-inline"><span class="mark" aria-hidden="true">the</span></span>
+      <h1 class="title">Component kit: every part, in every state</h1>
+      <span id="controls" class="row"></span>
+    </header>
+    <main class="main" id="kit"></main>
+    <script type="module">
+      import { badge, jobStateChip, JOB_STATES, livePill, provenanceChip, roleChip, stateChip, STATES } from './parts/chips.js';
+      import { compactScoreBar, scoreBar } from './parts/scorebar.js';
+      import { curvePanel } from './parts/curve.js';
+      import { SERIES_STYLE, swatch } from './parts/series.js';
+      import { matrixCell, matrixKey } from './parts/matrix.js';
+      import { liveStrip, sparkline } from './parts/strip.js';
+      import { lineage, lineageRows } from './parts/lineage.js';
+      import { dataTable, tableSwitch } from './parts/table.js';
+      import { applyTheme, button, checkField, el, field, formGrid, formRow, logBox, notice, progressBar, storedTheme, themeSwitch, toast } from './parts/dom.js';
+      import { Column } from './columns.js';
+      import { visuals } from './kit/visuals.js';
+
+      // Everything on this page is synthetic, made by the code below, to show each component in each state.
+      applyTheme(storedTheme());
+      const root = document.getElementById('kit');
+      const KEY = (seed) => Array.from({ length: 64 }, (_, index) => '0123456789abcdef'[(seed * 7 + index * 13 + ((seed * index) % 11)) % 16]).join('');
+      const RUN = KEY(1);
+      const CARD = KEY(2);
+      const REPORT = KEY(3);
+
+      const greyscale = el('button', {
+        type: 'button',
+        class: 'button',
+        'aria-pressed': 'false',
+        text: 'Greyscale',
+        onclick: (event) => {
+          const on = document.documentElement.classList.toggle('greyscale');
+          event.currentTarget.setAttribute('aria-pressed', String(on));
+        },
+      });
+      document.getElementById('controls').append(greyscale, themeSwitch());
+
+      /** A section of the kit. */
+      function section(title, words, ...body) {
+        root.append(el('section', null, el('h2', { text: title }), el('p', { text: words }), ...body));
+      }
+
+      /** A labelled line of the kit. */
+      function line(label, ...body) {
+        return el('div', { class: 'row', style: { 'margin-bottom': '10px' } }, el('span', { class: 'label', text: label }), ...body);
+      }
+
+      /** What a call throws in development, shown as text. */
+      function thrown(call) {
+        try {
+          call();
+          return el('span', { class: 'muted', text: 'did not throw' });
+        } catch (error) {
+          return el('code', { text: `${error.name}: ${error.message}` });
+        }
+      }
+
+      // A deterministic generator, so the kit looks the same on every load.
+      let state = 7;
+      const random = () => ((state = (state * 1103515245 + 12345) % 2147483648) / 2147483648);
+
+      const basis = (overrides = {}) => ({
+        dataset: 'synthetic',
+        gallery: { kind: 'text_length_band', tol: 1 },
+        gallery_key: KEY(9),
+        positives: 'one_text',
+        queries: { total: 790, scored: 771, excluded_no_positive: 19, unlabelled: 0, non_finite: 0 },
+        denominator: 771,
+        candidates: { mean: 38.2, median: 37, min: 2, max: 61 },
+        fit: { kind: 'train_split', rows: 3600 },
+        model: { kind: 'declared', trained_on: ['S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11'] },
+        non_finite_candidates: 0,
+        ...overrides,
+      });
+      const floor = (tol, value, low, high) => ({
+        floor: { floor: 'length', tol },
+        value,
+        difference: { low, high, level: 0.95 },
+        cleared: low > 0,
+        fit: { kind: 'none' },
+      });
+      const metric = (value, low, high, floors, overrides = {}) => ({
+        name: { metric: 'rank_percentile' },
+        value,
+        ci: { low, high, level: 0.95 },
+        chance: 0.5,
+        p: null,
+        basis: basis(),
+        floors,
+        ...overrides,
+      });
+
+      const cleared = metric(0.61, 0.58, 0.64, [floor(0, 0.57, 0.004, 0.07), floor(1, 0.55, 0.02, 0.09), floor(2, 0.53, 0.04, 0.11)]);
+      const notCleared = metric(0.54, 0.5, 0.58, [floor(0, 0.57, -0.07, 0.01), floor(1, 0.55, -0.05, 0.03)]);
+      const topK = metric(0.044, 0.031, 0.059, [{ ...floor(0, 0.029, 0.002, 0.028), value: 0.029 }], {
+        name: { metric: 'top', k: 5 },
+        chance: 0.135,
+        p: 0.00041,
+      });
+      const unknown = metric(null, null, null, [floor(0, 0.57, null, null)], { chance: null });
+      const flagged = metric(0.66, 0.61, 0.7, [], {
+        basis: basis({ model: { kind: 'undeclared' }, queries: { total: 790, scored: 760, excluded_no_positive: 19, unlabelled: 0, non_finite: 11 }, non_finite_candidates: 2 }),
+      });
+      const locked = metric(0.97, 0.95, 0.99, [floor(1, 0.71, 0.21, 0.31), { floor: { floor: 'position' }, value: 1, difference: { low: -0.05, high: -0.01, level: 0.95 }, cleared: false, fit: { kind: 'none' } }], {
+        chance: 0.5,
+        basis: basis({ gallery: { kind: 'cross_reader_length_band', tol: 1 }, positives: 'other_readers', presentation: { order: 'stimulus_and_position_locked', queries: 771 } }),
+      });
+      const nearEnd = metric(0.945, 0.908, 0.978, [floor(0, 0.949, -0.04, 0.03)], { chance: 0.822 });
+      const source = { artifact: CARD };
+
+      section(
+        'Palette',
+        'Every role and series colour, as the theme defines them. The test that runs with the crate checks each against both surfaces, and every pair that can share a chart under three colour-vision simulations.',
+        el(
+          'div',
+          { class: 'swatches' },
+          [
+            ['--role-model', 'model'],
+            ['--role-held-out', 'held out'],
+            ['--role-chance', 'chance'],
+            ['--role-floor', 'floor'],
+            ['--role-caution', 'caution'],
+            ['--role-content', 'content'],
+            ['--role-evaluation', 'evaluation'],
+          ].map(([token, words]) => el('div', { class: 'swatch' }, el('i', { style: { background: `var(${token})` } }), el('b', { text: words }), el('code', { text: token }))),
+          SERIES_STYLE.map((style, index) => el('div', { class: 'swatch' }, el('i', { style: { background: `var(${style.token})` } }), el('span', { class: 'row' }, swatch(style), `series ${index + 1}`), el('code', { text: style.marker }))),
+        ),
+      );
+
+      section(
+        'Chips, badges and the live pill',
+        'Each state is a glyph and a word; colour comes third. Role chips: train, validation (filled), held out (outlined, with a lock).',
+        line('states', Object.keys(STATES).map(stateChip)),
+        line('roles', roleChip('train', '9 subjects'), roleChip('validation', 'S01, S02'), roleChip('held_out', 'S12')),
+        line('badges', badge('unverified'), badge('scratch'), badge('stale'), badge('floors_missing'), badge('position_locked'), badge('undeclared'), badge('warning', '13 non-finite rows')),
+        line('provenance', provenanceChip(CARD, () => {}), provenanceChip(null)),
+        line('live pill', livePill(Date.now() - 2000), livePill(Date.now() - 25000), livePill(Date.now() - 125000), livePill(null)),
+      );
+
+      section(
+        'Score bar',
+        'Its input is one Verdict metric and its source. Hover or focus a floor tick for its value, its paired difference interval and whether it is cleared.',
+        el(
+          'div',
+          { class: 'stack' },
+          el('div', { class: 'panel' }, scoreBar(cleared, { source, role: 'validation', label: 'text_length_band:1' })),
+          el('div', { class: 'panel' }, scoreBar(notCleared, { source: { artifact: REPORT }, role: 'held_out', label: 'evaluated once' })),
+          el('div', { class: 'panel' }, scoreBar(topK, { source, role: 'validation' })),
+          el('div', { class: 'panel' }, scoreBar(unknown, { source, role: 'validation', label: 'value, interval and chance written as null' })),
+          el('div', { class: 'panel' }, scoreBar(flagged, { source, role: 'validation', scratch: true, unverified: true })),
+          el('div', { class: 'panel' }, scoreBar(locked, { source, role: 'validation', label: 'one presentation order: position alone ranks it' })),
+          el(
+            'div',
+            { class: 'grid' },
+            el('div', { class: 'panel' }, el('h3', { text: 'narrow: the read-out under the track' }), scoreBar(cleared, { source, role: 'validation' })),
+            el('div', { class: 'panel' }, el('h3', { text: 'labels near the ends stay inside the track' }), scoreBar(nearEnd, { source, role: 'validation' })),
+            el('div', { class: 'panel', style: { 'max-width': '300px' } }, el('h3', { text: 'a phone-width bar' }), scoreBar(nearEnd, { source, role: 'held_out' })),
+          ),
+        ),
+      );
+
+      section(
+        'Score bar refusals',
+        'Production shows the refusal in the bar’s place; development throws.',
+        line('no basis', scoreBar({ ...cleared, basis: undefined }, { source })),
+        line('no floors', scoreBar({ ...cleared, floors: undefined }, { source })),
+        line('no source', scoreBar(cleared, {})),
+        line('a bare number', scoreBar(0.61, { source })),
+        line('development', thrown(() => scoreBar({ ...cleared, chance: undefined }, { source, strict: true }))),
+      );
+
+      const compactRows = [
+        ['cleared', cleared, { source, role: 'validation' }],
+        ['not cleared, held out', notCleared, { source, role: 'held_out' }],
+        ['top-5', topK, { source }],
+        ['unknown', unknown, { source }],
+        ['flagged', flagged, { source, scratch: true }],
+        ['position-locked', locked, { source }],
+        ['no basis', { ...cleared, basis: undefined }, { source }],
+        ['no source', cleared, {}],
+      ];
+      section(
+        'Compact score bar',
+        'The same input and the same refusals, sized for tables and cards.',
+        dataTable({
+          caption: 'compact score bars',
+          columns: [
+            { key: 'case', label: 'case', numeric: false },
+            { key: 'bar', label: 'score', numeric: false, format: (_, row) => compactScoreBar(row.metric, row.options) },
+          ],
+          rows: compactRows.map(([name, value, options]) => ({ case: name, metric: value, options })),
+        }),
+      );
+
+      // Synthetic curves: a falling loss with noise and a learning rate, logged every 16 units. Two attempts crashed
+      // past their last seal, their loss drifting up before the crash; the next attempt did that work again, so each
+      // crash leaves a stretch done again later.
+      const loss = new Column();
+      const lr = new Column();
+      const lostLoss = (unit, from) => 2.2 * Math.exp(-unit / 1400) + 0.7 + 0.004 * (unit - from) + (random() - 0.5) * 0.12;
+      for (const [attempt, from, to] of [[2, 1776, 1984], [3, 3152, 3296]]) {
+        for (let unit = from; unit <= to; unit += 16) {
+          loss.pushLost(unit, lostLoss(unit, from), { artifact: KEY(60 + attempt), seq: unit / 16 }, attempt);
+        }
+      }
+      for (let unit = 0; unit <= 4480; unit += 16) {
+        const seq = unit / 16;
+        const value = 2.2 * Math.exp(-unit / 1400) + 0.7 + (random() - 0.5) * 0.25 * Math.exp(-unit / 3000);
+        loss.push(unit, unit === 1600 ? null : value, { journal: RUN, seq });
+        lr.push(unit, 0.0003 * Math.min(1, unit / 400) * (0.5 + 0.5 * Math.cos((Math.PI * unit) / 4480)), { journal: RUN, seq });
+      }
+
+      const scores = [560, 1120, 1680, 2240, 2800, 3360, 3920, 4480].map((unit, index) => {
+        const value = 0.5 + 0.13 * (1 - Math.exp(-index / 2.5));
+        return {
+          x: unit,
+          role: 'validation',
+          scorecard: KEY(20 + index),
+          source: { journal: RUN, seq: 40 + index },
+          metric: metric(value, value - 0.03, value + 0.03, [floor(0, 0.57, value - 0.6, value - 0.54), floor(1, 0.55, value - 0.58, value - 0.52)]),
+        };
+      });
+
+      const panels = el('div', { class: 'grid' });
+      section('Curves', 'Raw values faint with the smoothed line on top; work done again later as a faint dashed ghost behind its line, one stretch per crash, hidden by its legend switch and named with its source on hover; scores as dots with their intervals; chance and every floor dashed and labelled beside the plot (at its right edge when the panel is narrow). Focus a plot and use the arrow keys.', panels);
+      panels.append(curvePanel({ name: 'loss/total', title: 'Is it learning?', x: { label: 'units', unit: 'updates' }, unit: 'nats', series: [{ label: 'loss/total', column: loss }], sync: 'kit' }).element);
+      panels.append(curvePanel({ name: 'rank percentile', title: 'Is it above its floors?', x: { label: 'units', unit: 'updates' }, series: [], scores, sync: 'kit' }).element);
+
+      const arms = SERIES_STYLE.map((_, index) => {
+        const column = new Column();
+        for (let unit = 0; unit <= 4480; unit += 32) {
+          column.push(unit, 2.4 * Math.exp(-unit / (900 + index * 260)) + 0.6 + index * 0.05 + (random() - 0.5) * 0.12, { journal: KEY(30 + index), seq: unit / 32 });
+        }
+        return { label: `arm ${index + 1}`, column };
+      });
+      panels.append(curvePanel({ name: 'loss/total by arm', title: 'Eight runs', x: { label: 'units', unit: 'updates' }, unit: 'nats', series: arms, smoothing: 0.4 }).element);
+      panels.append(curvePanel({ name: 'learning rate', title: 'Learning rate', x: { label: 'units', unit: 'updates' }, series: [{ label: 'lr', column: lr }], smoothing: 0, digits: 6 }).element);
+
+      root.append(
+        line(
+          'held out on a curve',
+          thrown(() => curvePanel({ name: 'refused', series: [], scores: [{ ...scores[0], role: 'held_out' }], strict: true })),
+        ),
+      );
+
+      // Matrix cells: one arm on one fold, three seeds each.
+      const seedsOf = (values, clears, arm = 'base', fold = 'S01') =>
+        values.map((value, index) => ({
+          arm,
+          seed: index + 1,
+          held_out: fold,
+          run: KEY(40 + index),
+          state: 'finished',
+          source: { artifact: KEY(50 + index) },
+          metric: metric(value, value - 0.02, value + 0.02, [floor(0, 0.55, clears[index] ? 0.01 : -0.02, clears[index] ? 0.06 : 0.02)]),
+        }));
+      section(
+        'Matrix cells',
+        'Fill pattern says whether the seeds clear their strongest floor; the one teal ramp says by how much. Each seed is a dot.',
+        el(
+          'div',
+          { class: 'mx-demo' },
+          [0.565, 0.59, 0.62, 0.65, 0.69].map((value) => matrixCell(seedsOf([value - 0.01, value, value + 0.01], [true, true, true]), { range: [0.5, 0.75], scale: 0.15, onOpen: () => {} })),
+          matrixCell(seedsOf([0.55, 0.58, 0.6], [false, true, true]), { range: [0.5, 0.75], scale: 0.15 }),
+          matrixCell(seedsOf([0.53, 0.54, 0.55], [false, false, false]), { range: [0.5, 0.75], scale: 0.15 }),
+          matrixCell(seedsOf([0.6], [true]), { range: [0.5, 0.75], scale: 0.15 }),
+          matrixCell(
+            [
+              { arm: 'deep', seed: 1, held_out: 'S02', state: 'running', metric: null, source: null },
+              { arm: 'deep', seed: 2, held_out: 'S02', state: 'pending', metric: null, source: null },
+            ],
+            {},
+          ),
+          matrixCell([], {}),
+        ),
+        el('div', { style: { 'margin-top': '10px' } }, matrixKey()),
+      );
+
+      const rowOf = (state, overrides = {}) => ({
+        key: RUN,
+        id: RUN.slice(0, 16),
+        name: `synthetic/base/loso/S12/s${overrides.seed ?? 42}`,
+        state,
+        scratch: false,
+        experiment: 'synthetic',
+        arm: 'base',
+        dataset: 'synthetic',
+        held_out: 'S12',
+        seed: 42,
+        unit: 'update',
+        done: 2520,
+        total: 4480,
+        rate: 4.12,
+        eta_s: 476,
+        started_unix_ms: Date.now() - 611000,
+        updated_unix_ms: Date.now() - 1200,
+        host: 'host',
+        device: 'synthetic:0',
+        attempt: 1,
+        epoch: 'synthetic',
+        source: { journal: RUN },
+        selection: { source, metric: cleared },
+        headline: null,
+        ...overrides,
+      });
+      const spark = new Column();
+      scores.forEach((score) => spark.push(score.x, score.metric.value, score.source));
+      // The first card is updated in place once a second, as the Now page does with each heartbeat.
+      const ticking = liveStrip(rowOf('running'), { spark, sparkName: 'selection score' });
+      let done = 2520;
+      setInterval(() => {
+        done = done >= 4480 ? 2520 : done + 4;
+        ticking.update(rowOf('running', { done, updated_unix_ms: Date.now() - 1200 }));
+      }, 1000);
+      section(
+        'Live strip and sparkline',
+        'One card per open run: state, progress with its estimate, heartbeat, and the selection metric as a compact score bar. The first card is updated in place every second (card.update(row)): only its words and its bar change.',
+        el(
+          'div',
+          { class: 'grid' },
+          ticking,
+          liveStrip(rowOf('paused', { rate: null, eta_s: null, attempt: 2, scratch: true, updated_unix_ms: Date.now() - 40000 })),
+          liveStrip(rowOf('preparing', { total: null, done: 0, selection: null })),
+          liveStrip({ ...rowOf('running'), source: undefined }),
+        ),
+        line('sparkline', el('div', { style: { width: '220px' } }, sparkline(loss, { name: 'loss/total' })), el('div', { style: { width: '220px' } }, sparkline(spark, { name: 'selection score', reference: 0.5, token: '--role-model' }))),
+        line(
+          'named references',
+          el(
+            'div',
+            { style: { width: '360px' } },
+            sparkline(spark, {
+              name: 'selection score',
+              token: '--role-model',
+              references: [
+                { value: 0.5, label: 'chance 0.500', kind: 'chance' },
+                { value: 0.57, label: 'length \u00B10 0.570', kind: 'floor' },
+              ],
+            }),
+          ),
+        ),
+      );
+
+      section(
+        'Panel anatomy',
+        'Title, then the one line that answers it, then the detail as label and value rows, then the quiet parts. A card may lead with one headline reading.',
+        el(
+          'div',
+          { class: 'grid' },
+          el(
+            'section',
+            { class: 'panel' },
+            el('header', null, el('h2', { text: 'Will it finish?' })),
+            el('p', { class: 'answer', text: 'About 8 min left' }),
+            el('div', { class: 'facts' }, [['progress', '2,520 of 4,480 updates'], ['elapsed', '10 min 11 s'], ['pauses', '0']].map(([label, value]) => el('div', { class: 'fact' }, el('span', { class: 'fact-label', text: label }), el('span', { class: 'fact-value', text: value })))),
+          ),
+          el(
+            'section',
+            { class: 'panel' },
+            el('header', null, el('h2', { class: 'mono', text: 'metal:0' }), el('span', { class: 'chip plain', text: 'metal' })),
+            el('div', { class: 'stat' }, el('span', { class: 'stat-value', text: '11.2 GiB' }), el('span', { class: 'stat-label', text: 'memory in use, of 24.0 GiB' })),
+            el('div', { class: 'facts' }, el('h3', { text: 'now' }), [['use', '87 %'], ['temperature', '61.0 °C']].map(([label, value]) => el('div', { class: 'fact' }, el('span', { class: 'fact-label', text: label }), el('span', { class: 'fact-value', text: value })))),
+          ),
+          el('div', { class: 'empty' }, el('h2', { text: 'No run is open' }), el('p', { text: 'An empty state: one plain sentence saying what is missing and why.' })),
+        ),
+        line('keys', el('p', { class: 'keys' }, el('span', null, el('kbd', { text: 'j' }), el('kbd', { text: 'k' }), 'move'), el('span', null, el('kbd', { text: 'space' }), 'selects'), el('span', null, el('kbd', { text: 'Enter' }), 'opens'))),
+        line('tabs', el('div', { class: 'tabs' }, ['Overview', 'Curves', 'Scores'].map((text, index) => el('button', { type: 'button', 'aria-pressed': String(index === 0), text })))),
+      );
+
+      const graph = {
+        nodes: [
+          { id: 'ir', kind: 'dataset', label: 'synthetic IR', key: KEY(60) },
+          { id: 'view', kind: 'view', label: 'epochs, band +-1', key: KEY(61) },
+          { id: 'plan', kind: 'plan', label: 'synthetic plan', key: KEY(62) },
+          { id: 'run', kind: 'run', label: 'base/S12/s42', key: RUN },
+          { id: 'seg1', kind: 'segment', label: 'segment 1', key: KEY(63) },
+          { id: 'seg2', kind: 'segment', label: 'segment 2', key: KEY(64) },
+          { id: 'loser', kind: 'segment', label: 'segment 2', key: KEY(65), flag: 'loser' },
+          { id: 'state', kind: 'state', label: 'best at 2464', key: KEY(66) },
+          { id: 'card', kind: 'scorecard', label: 'validation', key: CARD },
+          { id: 'report', kind: 'report', label: 'held out, once', key: REPORT },
+        ],
+        edges: [
+          { from: 'ir', to: 'view' },
+          { from: 'view', to: 'run' },
+          { from: 'plan', to: 'run' },
+          { from: 'run', to: 'seg1' },
+          { from: 'seg1', to: 'seg2' },
+          { from: 'seg1', to: 'loser', kind: 'loser' },
+          { from: 'seg2', to: 'state' },
+          { from: 'state', to: 'card' },
+          { from: 'state', to: 'report' },
+        ],
+      };
+      const drawing = lineage(graph, { name: 'synthetic lineage', onOpen: () => {} });
+      const lineageSwitch = tableSwitch(drawing, () => dataTable({ caption: 'synthetic lineage', columns: [{ key: 'from', label: 'from', numeric: false }, { key: 'to', label: 'to', numeric: false }, { key: 'kind', label: 'edge', numeric: false }], rows: lineageRows(graph) }), 'lineage');
+      const log = logBox({ maxLines: 200, label: 'A job log' });
+      log.append(Array.from({ length: 40 }, (_, index) => `[${String(index).padStart(2, '0')}] epoch ${1 + Math.floor(index / 8)} step ${index % 8}: loss ${(2 / (1 + index / 6)).toFixed(4)}`));
+      const knownBar = progressBar(0.42, 'epoch 3 of 7 · about 4 min left');
+      const unknownBar = progressBar(null, 'waiting for the first step');
+      const options = (...words) => words.map((word) => el('option', { text: word }));
+
+      section(
+        'Forms and actions',
+        'The parts of a page that starts work: buttons in four kinds and a small size, fields in auto-fitting columns, notices in four tones, a passing toast, a progress bar (known and unknown), a log box that keeps its newest lines, and a job state in every value.',
+        el(
+          'div',
+          { class: 'grid two' },
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Buttons' },
+            el('header', null, el('h3', { text: 'Buttons' })),
+            formRow(button('Start training', { kind: 'primary', icon: 'play' }), button('Pause', { icon: 'pause' }), button('Cancel', { kind: 'danger', icon: 'stop' }), button('Details', { kind: 'ghost' })),
+            formRow(button('Start', { kind: 'primary', small: true }), button('Copy', { small: true }), button('Stop', { kind: 'danger', small: true }), button('Disabled', { disabled: true }), button('Toast', { class: 'push', onclick: () => toast('The job was queued.', { tone: 'success' }) })),
+            el('h3', { text: 'Job states' }),
+            el('div', { class: 'row' }, Object.keys(JOB_STATES).map((state) => jobStateChip(state))),
+          ),
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Fields' },
+            el('header', null, el('h3', { text: 'Fields' })),
+            formGrid(
+              field('Experiment', el('select', null, options('berger', 'ghosts', 'demo')), { help: 'From the catalogue' }),
+              field('Seeds', el('input', { type: 'number', value: 3, min: 1 }), { help: 'One run per seed' }),
+              field('Note', el('input', { type: 'text', placeholder: 'optional' })),
+              checkField('Dry run', { checked: true, help: 'Plan only; start nothing' }),
+              field('Arguments', el('textarea', { rows: 3, placeholder: '--exec.devices flex:0' }), { wide: true }),
+            ),
+            formRow(button('Validate'), button('Start', { kind: 'primary', class: 'push' })),
+          ),
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Notices and progress' },
+            el('header', null, el('h3', { text: 'Notices and progress' })),
+            notice('Control is on for this page.'),
+            notice('The job finished in 4 min 12 s.', { tone: 'success', title: 'Done.' }),
+            notice('Control is off: the commands are shown to copy.', { tone: 'warning' }),
+            notice('The run ended on an error: out of memory on metal:0.', { tone: 'danger', title: 'Failed.' }),
+            knownBar.node,
+            unknownBar.node,
+          ),
+          el('section', { class: 'panel', 'aria-label': 'Log' }, el('header', null, el('h3', { text: 'Log box' }), button('Clear', { small: true, onclick: () => log.clear() })), log.node),
+        ),
+      );
+
+      section('Lineage', 'Artifacts left to right; a losing local copy is dashed and named. Each node opens Store.', el('div', { class: 'panel' }, el('header', null, el('h3', { text: 'Lineage' }), lineageSwitch.button), lineageSwitch.view));
+
+      await visuals(section);
+    </script>
+  </body>
+</html>

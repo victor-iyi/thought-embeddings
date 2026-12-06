@@ -20,6 +20,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 the-store.workspace = true
+# A text level names the level THE-IR files its texts under.
+the-ir.workspace = true
 # A frame is the one place readings come from besides plain columns.
 the-view.workspace = true
 
@@ -27,7 +29,6 @@ the-view.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 # The integration tests and examples epoch the synthetic trial and reading datasets of `the_view::testing`.
-the-ir.workspace = true
 the-view = { workspace = true, features = ["testing"] }
 
 [lints]

@@ -114,8 +114,7 @@ mod tests {
 
     assert_eq!((names[0], names[EEG_CHANNELS - 1]), ("E2", "Cz"));
 
-    // ZuCo keeps these (the lowest-elevation rule the Python project used dropped them) and drops the eye and face
-    // channels that rule kept.
+    // ZuCo keeps these and drops the eye and face channels.
     for kept in ["E38", "E43", "E44", "E114", "E120", "E121", "Cz"] {
       assert!(names.contains(&kept), "{kept} is a ZuCo channel");
     }

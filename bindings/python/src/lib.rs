@@ -14,14 +14,34 @@
 //! - `verdict`: embeddings scored on a gallery (`Embeddings`, `Readings`, `score`, `loso`, `floors`), every metric a
 //!   `Metric` that carries its interval, chance level, basis and floors, and the statistics beneath (`bootstrap`,
 //!   `binomial_tail`).
+//! - `compute`: the devices this build can open (`devices`, `resolve`), a device warmed for an experiment (`warm`), and
+//!   the backends and precisions by name.
+//! - `models`: the model registry and each model's Hub files as store artifacts (`registry`, `entry`, `status`,
+//!   `fetch`, `add`, `verify`, `pin`, `parity`).
+//! - `text`: text targets, piece counts, embeddings and token ids of a registry model (`targets`, `pieces`, `encode`,
+//!   `tokenize`).
+//! - `nn`: what a recipe's model costs in closed form (`describe`, `cost`), a run's held-out embeddings (`embed`), and
+//!   the tests' private `_train_demo`.
+//! - `weights`: the weight containers (`formats`, `inspect`, `load`, `export`).
+//! - `train`: the parts a recipe is made of (`parts`), recipes (`Recipe`), the catalogue (`catalog`), plans (`plan`),
+//!   scratch runs (`scratch`), one run (`run`) and the run matrix (`matrix`), training on a thread of the extension.
+//! - `runs`: the runs a store knows (`ls`, `open`, `verify`, `summary`), each a `Run` read afresh, steered by
+//!   requests, awaited, with its events, series, validation scorecards and held-out report; `Run.read` holds one
+//!   reading of its log as a `RunLog`.
+//! - `dash`: the dashboard served from this process (`serve`), a snapshot of it as one file (`snapshot`), and the kit
+//!   the notebook rendering of runs, plans and scorecards draws with.
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
-//! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
+//! The root holds `Cancel`, `Task`, `demo_workspace` and `start_demo_workspace`, `obtain` and `start_obtain`,
+//! `init_logging` and its `LogLevel`, `AWAITABLES` (the list `the.aio` is rendered from), `CHOICES` (every closed set's
+//! alias), `__version__` and the private `_dotenv_values`.
 //!
 //! Every function is a thin wrapper over a library crate, so the Python API and the `the` command line never diverge.
 //! Calls that touch the disk release the interpreter (`Python::detach`), so other Python threads keep running, and the
-//! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls and the
-//! index lookups) run on a worker thread and stop cleanly on Ctrl-C.
+//! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls, the
+//! index lookups and the view builds) run on a worker thread and stop cleanly on Ctrl-C or when the `Cancel` passed as
+//! `cancel=` fires. Their `start_<name>` forms return a `Task` at once, whose result arrives on the running asyncio
+//! loop (see `task`); the package's `the.aio` awaits them.
 //!
 //! The crate is a `cdylib`, so rustdoc runs no doctests here; the examples are Python, and the package's pytest suite
 //! runs the same calls:
@@ -40,134 +60,46 @@
 //! Python docstrings, in Google style; `tools/stub-gen` copies them into the `.pyi` stubs and adds each argument's
 //! type. Private helpers use rustdoc.
 
-#![allow(
+#![expect(
   unsafe_code,
   reason = "PyO3's attribute macros expand to unsafe FFI glue inside this crate"
 )]
 // Doc comments here are Python docstrings in Google style (`Raises:` / `StoreError: ...`), read by Python tools, not
 // rustdoc; backticking every Python name, or every `record['files']` in an example, would break that format.
-#![allow(
+#![expect(
   clippy::doc_markdown,
   clippy::doc_link_with_quotes,
   reason = "the doc comments here are Python docstrings in Google style, read by Python tools"
 )]
 
+mod aio;
 mod arrays;
 mod cancel;
+mod choice;
+mod compute;
 mod convert;
+mod dash;
 mod error;
 mod ingest;
 mod ir;
 mod logging;
+mod models;
+mod modules;
+mod nn;
+mod obtain;
+mod root;
+mod runs;
 mod store;
+mod task;
+mod text;
+mod train;
 mod verdict;
 mod view;
+mod weights;
 
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use the::CRATES;
-
-/// Where one crate stands against the implementation plan.
-///
-/// Example:
-///     >>> status = {crate.name: crate for crate in thought_embeddings.crates()}
-///     >>> status['the-store'].built
-///     True
-#[pyclass(module = "thought_embeddings", frozen, get_all)]
-struct CrateStatus {
-  /// The crate's name, for example `the-store`.
-  name: &'static str,
-  /// The implementation phase that builds it.
-  phase: u8,
-  /// Whether that phase's gate has passed.
-  built: bool,
-  /// One line on what the crate does.
-  summary: &'static str,
-}
-
-#[pymethods]
-impl CrateStatus {
-  /// The status as Python would spell its constructor call: name, phase and whether it is built.
-  ///
-  /// Returns:
-  ///     The text, with Python's quoting and `True`/`False`.
-  ///
-  /// Example:
-  ///     >>> thought_embeddings.crates()[0]
-  ///     CrateStatus(name='the-store', phase=0, built=True)
-  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-    Ok(format!(
-      "CrateStatus(name={}, phase={}, built={})",
-      convert::repr(py, self.name)?,
-      self.phase,
-      convert::repr(py, self.built)?,
-    ))
-  }
-}
-
-/// Lists where every crate stands against the implementation plan.
-///
-/// Returns:
-///     One `CrateStatus` per library crate, in phase order.
-///
-/// Example:
-///     >>> [crate.name for crate in thought_embeddings.crates()][:2]
-///     ['the-store', 'the-ir']
-#[pyfunction]
-fn crates() -> Vec<CrateStatus> {
-  CRATES
-    .iter()
-    .map(|status| CrateStatus {
-      name: status.name,
-      phase: status.phase,
-      built: status.built,
-      summary: status.summary,
-    })
-    .collect()
-}
-
-/// The names of every value of a closed enumeration, in code order, as a constant array.
-///
-/// `$kind` must have `const ALL: [Self; N]` and `const fn name(self) -> &'static str`; the array is built at compile
-/// time, so a new variant reaches Python without an edit here.
-macro_rules! names {
-  ($kind:ty) => {{
-    const ALL: [$kind; <$kind>::ALL.len()] = <$kind>::ALL;
-    let mut names = [""; ALL.len()];
-    let mut at = 0;
-    while at < ALL.len() {
-      names[at] = ALL[at].name();
-      at += 1;
-    }
-    names
-  }};
-}
-
-/// Reads the workspace's `.env` file without changing the environment; the package applies it at import.
-///
-/// The file sits at the root of the thought-embeddings workspace the package was built from (or the one enclosing the
-/// current directory). A non-empty `THE_NO_DOTENV` turns it off.
-///
-/// Returns:
-///     Each `THE_*` `(name, value)` pair in file order; empty when there is no file or it is turned off.
-///
-/// Raises:
-///     OSError: If the file exists but cannot be read, or a line is not `NAME=value`.
-///
-/// Example:
-///     >>> from thought_embeddings import _native
-///     >>> all(isinstance(name, str) for name, _ in _native._dotenv_values())
-///     True
-#[pyfunction(name = "_dotenv_values")]
-fn dotenv_values() -> PyResult<Vec<(String, String)>> {
-  anchor_workspace();
-
-  the::dotenv::values().map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))
-}
-
-// Declared after `names!`, which its constants use.
-mod zuco;
 
 // Python's executable is the interpreter, which may resolve outside the workspace (a uv or Homebrew Python), so the
 // current directory and the executable alone would miss the workspace's `res/` when Python starts elsewhere. Called at
@@ -205,176 +137,63 @@ pub(crate) fn or_default<E>(
 // `tools/stub-gen` to read back.
 #[pymodule(gil_used = false)]
 mod _native {
-  use pyo3::prelude::*;
-
+  #[pymodule_export]
+  use super::cancel::PyCancel;
   #[pymodule_export]
   use super::logging::init_logging;
   #[pymodule_export]
-  use super::{CrateStatus, crates, dotenv_values};
+  use super::obtain::{obtain, start_obtain};
+  #[pymodule_export]
+  use super::root::{demo_workspace, dotenv_values, start_demo_workspace};
+  #[pymodule_export]
+  use super::task::PyTask;
+
+  /// Every long call with an awaitable form: `(module, name, sync, native, form)`, `form` being `core`, `thread` or
+  /// `either`; what `the.aio` is rendered from.
+  #[pymodule_export]
+  const AWAITABLES: [(&str, &str, &str, &str, &str); crate::aio::AWAITABLES.len()] = crate::aio::EXPORTED;
+
+  /// Every closed set with a type alias: `(module, alias, names)`, `module` dotted from the native module (`_native.view`).
+  #[pymodule_export]
+  const CHOICES: [(&str, &str, &[&str]); crate::choice::CHOICES.len()] = crate::choice::CHOICES;
+
+  /// A level `init_logging` takes.
+  #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
+  #[pymodule_export]
+  const LogLevel: crate::choice::Alias<crate::logging::LogLevel> = crate::choice::Alias::NEW;
 
   /// The package version.
   #[expect(non_upper_case_globals, reason = "Python's name for a module's version")]
   #[pymodule_export]
   const __version__: &str = env!("CARGO_PKG_VERSION");
 
-  /// The content-addressed store.
-  #[pymodule(gil_used = false)]
-  mod store {
-    #[pymodule_export]
-    use crate::store::{PyArtifact, PyStore, StoreError, StoreStatus};
-  }
-
-  /// The ingest engine, for any implemented dataset: fetch, build once, verify, and the source index.
-  #[pymodule(gil_used = false)]
-  mod ingest {
-    #[pymodule_export]
-    use crate::ingest::{IngestError, build, fetch, probe, require_verified, source_index, verify};
-
-    /// The ids of the implemented datasets.
-    #[pymodule_export]
-    const DATASETS: &[&str] = the::data::IMPLEMENTED;
-  }
-
+  // One submodule per area, each declared in its own file under `modules`.
   #[pymodule_export]
-  use super::zuco::zuco;
-
-  /// Views over THE-IR for any dataset: epochs, NaN runs, masks, splits, frames, fitted transforms and packed batches.
-  #[pymodule(gil_used = false)]
-  mod view {
-    #[pymodule_export]
-    use crate::view::{
-      Exported, PyBandPower, PyBatch, PyEpochs, PyFitted, PyFrame, PyMasks, PyNan, PySplits, PyView, ViewError,
-      synthetic,
-    };
-    use the::view::{epoch, nan, part_run, run, segment, unit, unit_column, unit_row};
-
-    /// Column names of `Epochs.table`.
-    #[pymodule_export]
-    const EPOCH_COLUMNS: [&str; epoch::WIDTH] = epoch::NAMES;
-    /// Column names of `Epochs.segments`.
-    #[pymodule_export]
-    const SEGMENT_COLUMNS: [&str; segment::WIDTH] = segment::NAMES;
-    /// Column names of `Nan.runs`.
-    #[pymodule_export]
-    const RUN_COLUMNS: [&str; part_run::WIDTH] = part_run::NAMES;
-    /// Column names of `Masks.units`.
-    #[pymodule_export]
-    const MASK_UNIT_COLUMNS: [&str; unit::WIDTH] = unit::NAMES;
-    /// Column names of `Masks.nan`.
-    #[pymodule_export]
-    const MASK_NAN_COLUMNS: [&str; nan::WIDTH] = nan::NAMES;
-    /// Column names of `Masks.runs`.
-    #[pymodule_export]
-    const MASK_RUN_COLUMNS: [&str; run::WIDTH] = run::NAMES;
-    /// Column names of `Splits.unit_rows`.
-    #[pymodule_export]
-    const UNIT_ROW_COLUMNS: [&str; unit_row::WIDTH] = unit_row::NAMES;
-    /// Column names of `Splits.unit_columns`.
-    #[pymodule_export]
-    const UNIT_COLUMNS: [&str; unit_column::WIDTH] = unit_column::NAMES;
-    /// The roles, by code: what `Batch.roles` holds an index of.
-    #[pymodule_export]
-    const ROLES: [&str; 4] = ["train", "validation", "test", "calibration"];
-    /// Marks an absent subject, unit, stimulus or recording in a batch.
-    #[pymodule_export]
-    const UNSET: u32 = the::view::UNSET;
-    /// Marks an epoch with no role in `Batch.roles`.
-    #[pymodule_export]
-    const NO_ROLE: u8 = the::view::NO_ROLE;
-  }
-
-  /// Embeddings scored on a gallery, every metric carrying its interval, chance, basis and brain-free floors.
-  #[pymodule(gil_used = false)]
-  mod verdict {
-    #[pymodule_export]
-    use crate::verdict::{
-      PyBasis, PyEmbeddings, PyFloorOutcome, PyInterval, PyLoso, PyLosoSummary, PyMetric, PyQueries, PyReadings,
-      PyScorecard, PySpread, PySummary, VerdictError, binomial_tail, binomial_tail_python, bootstrap,
-      chance_rank_percentile, floors, loso, paired_bootstrap, score,
-    };
-
-    /// The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`.
-    #[pymodule_export]
-    const GALLERIES: [&str; 4] = crate::verdict::GALLERY_NAMES;
-    /// The metrics a scorecard holds, in order.
-    #[pymodule_export]
-    const METRICS: [&str; 5] = ["top-1", "top-5", "top-10", "mrr", "rank_percentile"];
-  }
-
-  /// THE-IR: every dataset, whatever its format, lowered into the same streams, events, extents, features and texts.
-  #[pymodule(gil_used = false)]
-  mod ir {
-    #[pymodule_export]
-    use crate::ir::{IrError, content_id, dataset_index, normalize, open_dataset, open_recording, unmet};
-    use the::ir::layout::{self, event, event_text, extent, span, unit};
-    use the::ir::{Capability, EventKind, Level, Role, Timing};
-
-    /// The IR version these constants describe.
-    #[pymodule_export]
-    const IR_VERSION: u32 = layout::IR_VERSION;
-    /// A recording's description.
-    #[pymodule_export]
-    const RECORDING_JSON: &str = layout::RECORDING_JSON;
-    /// A dataset's index.
-    #[pymodule_export]
-    const DATASET_JSON: &str = layout::DATASET_JSON;
-    /// Event rows, `(events, len(EVENT_COLUMNS))` int64, columns `EVENT_COLUMNS`.
-    #[pymodule_export]
-    const EVENTS_PATH: &str = layout::EVENTS;
-    /// The texts each event names, `(events, len(EVENT_TEXT_COLUMNS))` uint64, columns `EVENT_TEXT_COLUMNS`.
-    #[pymodule_export]
-    const EVENT_TEXTS_PATH: &str = layout::EVENT_TEXTS;
-    /// Where events lie in the streams, `(extents, len(EXTENT_COLUMNS))` int64, columns `EXTENT_COLUMNS`.
-    #[pymodule_export]
-    const EXTENTS_PATH: &str = layout::EXTENTS;
-    /// Per-event feature values, `(events, features)` float32, NaN where absent.
-    #[pymodule_export]
-    const FEATURES_PATH: &str = layout::FEATURES;
-    /// Text units, `(units, len(UNIT_COLUMNS))` uint64, columns `UNIT_COLUMNS`.
-    #[pymodule_export]
-    const TEXT_UNITS_PATH: &str = layout::TEXT_UNITS;
-    /// UTF-8 bytes of every text unit, `(bytes,)` uint8.
-    #[pymodule_export]
-    const TEXT_BYTES_PATH: &str = layout::TEXT_BYTES;
-    /// Marks an absent row reference in the int64 tables.
-    #[pymodule_export]
-    const NONE: i64 = layout::NONE;
-    /// Marks an absent text in the event text table.
-    #[pymodule_export]
-    const NO_TEXT: u64 = layout::NO_TEXT;
-    /// Column names of a stream's span table.
-    #[pymodule_export]
-    const SPAN_COLUMNS: [&str; span::WIDTH] = span::NAMES;
-    /// Column names of the event table.
-    #[pymodule_export]
-    const EVENT_COLUMNS: [&str; event::WIDTH] = event::NAMES;
-    /// Column names of the event text table.
-    #[pymodule_export]
-    const EVENT_TEXT_COLUMNS: [&str; event_text::WIDTH] = event_text::NAMES;
-    /// Column names of the extent table.
-    #[pymodule_export]
-    const EXTENT_COLUMNS: [&str; extent::WIDTH] = extent::NAMES;
-    /// Column names of the text unit table.
-    #[pymodule_export]
-    const UNIT_COLUMNS: [&str; unit::WIDTH] = unit::NAMES;
-    /// Event kinds by code: `sentence`, `word`, `fixation`, `word_onset`, `trial`.
-    #[pymodule_export]
-    const EVENT_KINDS: [&str; EventKind::ALL.len()] = names!(EventKind);
-    /// Text levels by code: `passage`, `sentence`, `word`, `label`, `character`, `phoneme`.
-    #[pymodule_export]
-    const LEVELS: [&str; Level::ALL.len()] = names!(Level);
-    /// How events are timed, by code: `unknown`, `eye_tracker`, `trigger`, `photodiode`, `forced_alignment`,
-    /// `manual`, `derived`, `interpolated`.
-    #[pymodule_export]
-    const TIMINGS: [&str; Timing::ALL.len()] = names!(Timing);
-    /// Event roles among concurrent stimuli, by code: `sole`, `attended`, `unattended`, `mixture`, `distractor`.
-    #[pymodule_export]
-    const ROLES: [&str; Role::ALL.len()] = names!(Role);
-    /// What a stream carries, as a recording's `kind` names it: `neural`, `gaze`, `audio`, `auxiliary`.
-    #[pymodule_export]
-    const STREAM_KINDS: [&str; the::ir::StreamKind::ALL.len()] = names!(the::ir::StreamKind);
-    /// Every capability a dataset can have, by its dotted name.
-    #[pymodule_export]
-    const CAPABILITIES: [&str; Capability::ALL.len()] = names!(Capability);
-  }
+  use crate::modules::compute::compute;
+  #[pymodule_export]
+  use crate::modules::dash::dash;
+  #[pymodule_export]
+  use crate::modules::ingest::ingest;
+  #[pymodule_export]
+  use crate::modules::ir::ir;
+  #[pymodule_export]
+  use crate::modules::models::models;
+  #[pymodule_export]
+  use crate::modules::nn::nn;
+  #[pymodule_export]
+  use crate::modules::runs::runs;
+  #[pymodule_export]
+  use crate::modules::store::store;
+  #[pymodule_export]
+  use crate::modules::text::text;
+  #[pymodule_export]
+  use crate::modules::train::train;
+  #[pymodule_export]
+  use crate::modules::verdict::verdict;
+  #[pymodule_export]
+  use crate::modules::view::view;
+  #[pymodule_export]
+  use crate::modules::weights::weights;
+  #[pymodule_export]
+  use crate::modules::zuco::zuco;
 }

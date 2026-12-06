@@ -3,14 +3,92 @@
 //! A [`Tier`] is anything that can hold whole artifacts; [`DirTier`] is the one this crate ships, backed by a
 //! directory (a mounted Drive folder, a share, a second disk). [`Store::with_remote`](crate::Store::with_remote)
 //! attaches one: misses are fetched from it and verified, and new artifacts are published to it.
+//!
+//! A tier can also hold claims ([`Tier::claim`]): who works on a named job, until when, with a note. They let
+//! machines sharing a tier split work, and they are advice, never a lock: nothing published depends on one. And it
+//! can hold pins ([`Tier::pin`]), so a machine that shares it knows what a name such as `dataset.zuco1` means.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+mod claims;
+mod copy;
+mod dir;
+mod mount;
+mod pins;
+mod upload;
 
-use crate::error::{StoreError, io};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+pub use dir::{DirTier, TIER_MARKER};
+use serde::{Deserialize, Serialize};
+
+use crate::cancel::Cancel;
+use crate::error::{StoreError, json};
 use crate::key::Key;
-use crate::manifest::{MANIFEST, Manifest, safe_path};
-use crate::store::unique_name;
+use crate::manifest::{MANIFEST, Manifest};
+use crate::store::Store;
+
+/// Who holds a name on a tier, until when, and a small note for whoever takes over.
+///
+/// Expiry compares wall clocks across machines, so a lifetime should be long against their drift and a holder
+/// should renew well before it ends.
+///
+/// # Examples
+///
+/// ```
+/// use the_store::{Claim, Claimed, DirTier, Tier};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let drive = tempfile::tempdir()?;
+/// let tier = DirTier::open(drive.path())?;
+/// let claim = |owner: &str| Claim {
+///   owner: owner.into(),
+///   host: "laptop".into(),
+///   pid: 1,
+///   expires_unix_ms: u64::MAX,
+///   note: b"epoch 3".to_vec(),
+/// };
+///
+/// assert_eq!(tier.claim("run.a", &claim("first"))?, Claimed::Mine);
+/// assert!(matches!(tier.claim("run.a", &claim("second"))?, Claimed::Theirs(held) if held.owner == "first"));
+///
+/// assert!(tier.request("run.a", b"stop")?);
+/// assert_eq!(tier.renew("run.a", &claim("first"))?, Some(b"stop".to_vec()));
+///
+/// tier.release("run.a", "first")?;
+/// assert!(tier.claims()?.is_empty());
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+  /// Who holds it: a name unique to one worker, never empty. A [`DirTier`] refuses a claim, a renewal and a release
+  /// for an empty owner ([`StoreError::EmptyClaimOwner`]): that is how it reads a claim file not yet written.
+  pub owner: String,
+  /// The machine it runs on.
+  pub host: String,
+  /// Its process id there.
+  pub pid: u32,
+  /// When it lapses unless renewed, milliseconds since the Unix epoch.
+  pub expires_unix_ms: u64,
+  /// A small note for people, pages and whoever takes over.
+  pub note: Vec<u8>,
+}
+
+/// What a claim found, from [`Tier::claim`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Claimed {
+  /// The name was free, or already held by the same owner: it is the claimer's now.
+  Mine,
+  /// Another owner holds a live claim on the name.
+  Theirs(Claim),
+  /// Another owner's claim had expired; it is the claimer's now, and this is the claim it replaced.
+  TakenOver {
+    /// The expired claim, note included.
+    from: Claim,
+  },
+  /// The tier keeps no claims.
+  Unsupported,
+}
 
 // A tier is never trusted: everything fetched from it is verified against its manifest before the local store accepts
 // it, so a torn or concurrent write on the remote side can cost a re-fetch but never a wrong result.
@@ -121,185 +199,275 @@ pub trait Tier: Send + Sync {
   ///
   /// [`StoreError::Io`] or [`StoreError::Json`] if the upload cannot be written or renamed into place.
   fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError>;
-}
 
-// Uploads go to a temporary name with the manifest written last, then are renamed into place. On filesystems where
-// rename is not atomic (Drive's FUSE mount among them) a reader can still meet a partial copy; it fails verification
-// and is fetched again, so correctness never rests on the rename.
-/// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
-///
-/// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact and `tmp/` the uploads in progress.
-///
-/// # Examples
-///
-/// Two machines share one drive: what the first produces, the second fetches instead of producing.
-///
-/// ```
-/// use the_store::{Determinism, DirTier, Outcome, Producer, Recipe, Store};
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let (drive, laptop, colab) = (tempfile::tempdir()?, tempfile::tempdir()?, tempfile::tempdir()?);
-/// let recipe = Recipe::new("demo.shared", Producer::built_in("doc-example", "1"));
-///
-/// let first = Store::open(laptop.path())?.with_remote(DirTier::open(drive.path())?);
-/// first.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
-///
-/// let second = Store::open(colab.path())?.with_remote(DirTier::open(drive.path())?);
-/// let (_, outcome) = second.get_or_create(&recipe, Determinism::Exact, |_| Err("must not run".into()))?;
-/// assert_eq!(outcome, Outcome::Fetched);
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone)]
-pub struct DirTier {
-  /// The tier's root: absolute, and already existing when the tier was opened.
-  root: PathBuf,
-}
-
-impl DirTier {
-  // An unmounted Drive path silently created on local disk would take every upload with the machine, so the root
-  // must already exist; only `objects/` and `tmp/` are created beneath it.
-  /// Opens a directory tier rooted at an absolute, existing directory (the mounted Drive folder, say).
+  // Readers verify every fetched copy, so a corrupt one costs a miss, never a wrong result; but `publish` keeps any
+  // complete copy, so without this the corrupt one would stay, and every machine would produce the key again.
+  /// Publishes a verified local artifact in place of the tier's copy of its key, which a fetch found corrupt.
   ///
-  /// The root is never created: a drive that is not mounted is an error, not a new folder on local disk.
+  /// Unlike [`Tier::publish`], a complete copy already there is replaced. The default only publishes, which keeps
+  /// a complete copy; a tier that can swap one copy for another overrides it, as [`DirTier`] does.
   ///
   /// # Errors
   ///
-  /// [`StoreError::RelativeRemote`] if `root` is relative, [`StoreError::RemoteMissing`] if it is not an existing
-  /// directory, and [`StoreError::Io`] if `objects/` or `tmp/` cannot be created under it.
+  /// As [`Tier::publish`].
+  fn replace(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+    self.publish(manifest, dir)
+  }
+
+  // `Tier::manifest` hands back a parsed manifest, which cannot carry the bytes it was parsed from; the store keeps a
+  // fetched copy's manifest as the tier wrote it, so this is the one way those bytes reach it.
+  /// The bytes of the tier's manifest for `key`, as the tier holds them; `None` if it holds no complete copy.
   ///
-  /// # Examples
+  /// The default asks [`Tier::manifest`] and serialises its answer as the store writes a manifest, which gives the
+  /// same bytes for every manifest a store of this build wrote.
   ///
-  /// ```
-  /// use the_store::{DirTier, StoreError, Tier};
+  /// # Errors
   ///
-  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-  /// let drive = tempfile::tempdir()?;
-  /// let tier = DirTier::open(drive.path())?;
-  /// assert!(tier.describe().starts_with("dir:"));
-  /// assert!(matches!(DirTier::open("relative/drive"), Err(StoreError::RelativeRemote(_))));
-  /// assert!(matches!(DirTier::open(drive.path().join("unmounted")), Err(StoreError::RemoteMissing(_))));
-  /// # Ok(())
-  /// # }
-  /// ```
-  pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
-    let root = root.into();
+  /// As [`Tier::manifest`], and [`StoreError::Json`] if the default cannot serialise the manifest.
+  fn manifest_bytes(&self, key: &Key) -> Result<Option<Vec<u8>>, StoreError> {
+    let Some(manifest) = self.manifest(key)? else {
+      return Ok(None);
+    };
 
-    if root.is_relative() {
-      return Err(StoreError::RelativeRemote(root));
-    }
-
-    if !root.is_dir() {
-      return Err(StoreError::RemoteMissing(root));
-    }
-
-    for sub in ["objects", "tmp"] {
-      let path = root.join(sub);
-      fs::create_dir_all(&path).map_err(io(&path))?;
-    }
-
-    Ok(Self { root })
+    serde_json::to_vec_pretty(&manifest).map(Some).map_err(json(MANIFEST))
   }
 
-  /// Where the tier keeps `key`: `objects/<shard>/<key>`.
-  fn object_dir(&self, key: &Key) -> PathBuf {
-    self.root.join("objects").join(key.shard()).join(key.to_hex())
-  }
-}
-
-/// Copies every file `manifest` lists from `from` to `to`, then the manifest itself.
-///
-/// # Arguments
-///
-/// * `manifest` - names the files; each path is checked with [`safe_path`] before it is joined.
-/// * `from` - the artifact directory to copy from.
-/// * `to` - an existing directory to copy into.
-///
-/// # Errors
-///
-/// [`StoreError::InvalidPath`] or [`StoreError::ReservedPath`] for a path that may not name an artifact file, and
-/// [`StoreError::Io`] if a directory cannot be created or a file copied.
-fn copy_tree(manifest: &Manifest, from: &Path, to: &Path) -> Result<(), StoreError> {
-  for file in &manifest.files {
-    let relative = safe_path(&file.path)?;
-    let source = from.join(relative);
-    let target = to.join(relative);
-
-    if let Some(parent) = target.parent() {
-      fs::create_dir_all(parent).map_err(io(parent))?;
-    }
-
-    fs::copy(&source, &target).map_err(io(&source))?;
+  /// [`Tier::manifest`] of each of `keys`, rows in the order of `keys`.
+  ///
+  /// The default asks one key after another; a tier whose calls are slow asks them side by side, as [`DirTier`]
+  /// does.
+  fn manifests(&self, keys: &[Key]) -> Vec<Result<Option<Manifest>, StoreError>> {
+    keys.iter().map(|key| self.manifest(key)).collect()
   }
 
-  // The manifest goes last: its presence is what marks a copy complete.
-  let source = from.join(MANIFEST);
-  fs::copy(&source, to.join(MANIFEST)).map_err(io(&source))?;
+  /// Copies the files `manifest` lists, `key`'s artifact on the tier, into the empty directory `dest`, and checks
+  /// each against its entry; `false` if the tier does not hold the artifact.
+  ///
+  /// `manifest` is the tier's own, already read and validated by the caller; the manifest file itself is not
+  /// copied. On an error `dest` may hold a part of the copy, which the store discards. The default copies with
+  /// [`Tier::fetch`] and then hashes what landed in `dest`; [`DirTier`] hashes each file as it copies it, so nothing
+  /// is read twice.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Corrupt`] naming a file that is missing, extra or not the one its entry describes;
+  /// [`StoreError::Cancelled`] once `cancel` is set; and the errors of [`Tier::fetch`].
+  fn fetch_hashed(&self, key: &Key, manifest: &Manifest, dest: &Path, cancel: &Cancel) -> Result<bool, StoreError> {
+    cancel.check()?;
 
-  Ok(())
-}
-
-impl Tier for DirTier {
-  fn describe(&self) -> String {
-    format!("dir:{}", self.root.display())
-  }
-
-  fn has(&self, key: &Key) -> Result<bool, StoreError> {
-    Ok(self.object_dir(key).join(MANIFEST).is_file())
-  }
-
-  fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
-    let dir = self.object_dir(key);
-
-    if dir.join(MANIFEST).is_file() {
-      Manifest::read_tier_copy(&dir, key).map(Some)
-    } else {
-      Ok(None)
-    }
-  }
-
-  fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError> {
-    let dir = self.object_dir(key);
-
-    if !dir.join(MANIFEST).is_file() {
+    if !self.fetch(key, dest)? {
       return Ok(false);
     }
 
-    // The remote is untrusted: a manifest that does not describe `key`, or names paths outside the artifact, is
-    // rejected before anything is copied.
-    let manifest = Manifest::read_tier_copy(&dir, key)?;
-    copy_tree(&manifest, &dir, dest)?;
+    cancel.check()?;
+    Store::check_files(manifest, dest)?;
 
     Ok(true)
   }
 
-  fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
-    let final_dir = self.object_dir(&manifest.key);
-    let complete = |dir: &Path| Manifest::read_tier_copy(dir, &manifest.key).is_ok();
+  // Three ways to upload, by what the caller knows of the tier's copy: `publish` reads it first and keeps a complete
+  // one; `publish_absent` follows a read that found none, so it reads nothing first and lets the final rename decide
+  // (a copy that lands meanwhile is read then, and kept when complete); `replace` swaps a copy that failed
+  // verification for the local one.
+  /// [`Tier::publish`] for a caller that has just read the tier and found no complete copy of the key.
+  ///
+  /// The default publishes; a tier that would read its copy first skips that read, as [`DirTier`] does.
+  ///
+  /// # Errors
+  ///
+  /// As [`Tier::publish`].
+  fn publish_absent(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+    self.publish(manifest, dir)
+  }
 
-    if complete(&final_dir) {
-      return Ok(());
-    }
+  /// Claims `name` for `claim.owner` until `claim.expires_unix_ms`: [`Claimed::Mine`] when it was free or already
+  /// the owner's, [`Claimed::Theirs`] while another owner's claim is live, [`Claimed::TakenOver`] when another
+  /// owner's claim had expired. A tier that cannot hold claims answers [`Claimed::Unsupported`], as the default
+  /// does.
+  ///
+  /// On a [`DirTier`] a name is a pin name that does not start with a dot. A claim another claimer has created and
+  /// not written yet answers [`Claimed::Theirs`] with an empty owner; one that stays unwritten lapses like any other.
+  /// No claimer may use the empty owner itself.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`] for a name that is not a pin name or starts with
+  /// a dot, [`StoreError::EmptyClaimOwner`] for an empty `claim.owner` (nothing is touched), [`StoreError::Json`] and
+  /// [`StoreError::Io`].
+  fn claim(&self, _name: &str, _claim: &Claim) -> Result<Claimed, StoreError> {
+    Ok(Claimed::Unsupported)
+  }
 
-    let staging = self.root.join("tmp").join(unique_name(&manifest.key));
-    fs::create_dir_all(&staging).map_err(io(&staging))?;
-    copy_tree(manifest, dir, &staging)?;
-
-    if let Some(parent) = final_dir.parent() {
-      fs::create_dir_all(parent).map_err(io(parent))?;
-    }
-
-    if fs::rename(&staging, &final_dir).is_err() {
-      // Another publisher got there first, or something else is in the way: a partial copy (no manifest) or a manifest
-      // that does not describe this key. Replace either; a complete, matching copy stays (readers verify).
-      if complete(&final_dir) {
-        fs::remove_dir_all(&staging).map_err(io(&staging))?;
-      } else {
-        fs::remove_dir_all(&final_dir).map_err(io(&final_dir))?;
-        fs::rename(&staging, &final_dir).map_err(io(&final_dir))?;
-      }
-    }
-
+  /// Marks the tier as one when it is not marked yet: a tier made before its kind kept a marker gets one by the first
+  /// push that reaches it. The default keeps no marker.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s is [`StoreError::Io`] when the marker cannot be written.
+  fn mark(&self) -> Result<(), StoreError> {
     Ok(())
   }
+
+  /// Extends a claim and replaces its note; returns a request someone left for the holder, if any.
+  ///
+  /// The default holds no claims and has no request.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own. [`DirTier`]'s are of three kinds, and each asks something else of the caller:
+  ///
+  /// - [`StoreError::InvalidPinName`] for a name that is not a pin name or starts with a dot, and
+  ///   [`StoreError::EmptyClaimOwner`] for an empty `claim.owner`: the caller's own mistake, answered before the tier
+  ///   is read or written. The same call fails the same way every time, so it is not one to try again.
+  /// - [`StoreError::ClaimLost`] when `claim.owner` no longer holds the claim (it lapsed and was taken over, or it
+  ///   was released): the tier answered, and the holder stops what the claim covered.
+  /// - [`StoreError::Io`] or [`StoreError::Json`]: the tier could not be read or written, which says nothing about
+  ///   who holds the name. A tier whose folder of claims is gone (a drive that dropped away) is such an error, never
+  ///   a lost claim: a missing claim counts as released only while the folder that would hold it is there.
+  fn renew(&self, _name: &str, _claim: &Claim) -> Result<Option<Vec<u8>>, StoreError> {
+    Ok(None)
+  }
+
+  /// Gives up `owner`'s claim on `name`; nothing happens when another owner holds it, or no one does.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own. [`DirTier`]'s are [`StoreError::InvalidPinName`] for a name that is not a pin name or starts with
+  /// a dot and [`StoreError::EmptyClaimOwner`] for an empty `owner`, both the caller's own mistake and answered
+  /// before the tier is read or written; and [`StoreError::Io`] for a claim that cannot be read or removed, also
+  /// when the tier's folder of claims is gone, which says nothing about who holds the name.
+  fn release(&self, _name: &str, _owner: &str) -> Result<(), StoreError> {
+    Ok(())
+  }
+
+  /// Every claim the tier holds, live or expired, sorted by name; none by default.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own, for claims that cannot be listed.
+  fn claims(&self) -> Result<Vec<(String, Claim)>, StoreError> {
+    Ok(Vec::new())
+  }
+
+  /// Leaves a small request for a claim's holder, who receives it at its next [`Tier::renew`]; `false` when no one
+  /// holds a claim on `name` (or the tier holds no claims), and nothing is left.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own. [`DirTier`]'s are [`StoreError::InvalidPinName`] for a name that is not a pin name or starts with
+  /// a dot, the caller's own mistake and answered before the tier is read or written; and [`StoreError::Io`] for a
+  /// claim that cannot be read or a request that cannot be written, also when the tier's folder of claims is gone,
+  /// which is not "no one holds it".
+  fn request(&self, _name: &str, _request: &[u8]) -> Result<bool, StoreError> {
+    Ok(false)
+  }
+
+  /// Keeps pin `name` pointing at `key` on the tier, so another machine that shares it finds what the name means. A
+  /// tier that keeps no pins does nothing, as the default does. A store sends only its shared pins
+  /// ([`SHARED_PINS`](crate::SHARED_PINS)).
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`] and [`StoreError::Io`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Producer, Recipe, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// let tier = DirTier::open(drive.path())?;
+  /// let key = Recipe::new("doc.tier.pin", Producer::built_in("doc", "1")).key();
+  ///
+  /// tier.pin("dataset.demo", &key)?;
+  /// assert_eq!(tier.pinned("dataset.demo")?, Some(key));
+  /// assert!(tier.unpin("dataset.demo")?);
+  /// assert_eq!(tier.pinned("dataset.demo")?, None);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pin(&self, _name: &str, _key: &Key) -> Result<(), StoreError> {
+    Ok(())
+  }
+
+  /// The key the tier's pin `name` holds; `None` when it holds no such pin, or keeps no pins, as the default.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`], [`StoreError::Io`] and
+  /// [`StoreError::InvalidKey`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// assert_eq!(DirTier::open(drive.path())?.pinned("dataset.demo")?, None);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pinned(&self, _name: &str) -> Result<Option<Key>, StoreError> {
+    Ok(None)
+  }
+
+  /// Removes the tier's pin `name`: whether there was one. The default keeps no pins, so there never is.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`] and [`StoreError::Io`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// assert!(!DirTier::open(drive.path())?.unpin("dataset.demo")?, "nothing to remove");
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn unpin(&self, _name: &str) -> Result<bool, StoreError> {
+    Ok(false)
+  }
+
+  /// The tier's pins whose names start with `prefix` and are not in `skip`, sorted by name; none by default. Only the
+  /// names not skipped are read. A file that is not a pin is left out; one that cannot be read, or holds no key, is
+  /// left out with a warning.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own, for pins that cannot be listed.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::collections::BTreeSet;
+  ///
+  /// use the_store::{DirTier, Producer, Recipe, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// let tier = DirTier::open(drive.path())?;
+  /// let key = Recipe::new("doc.tier.pins", Producer::built_in("doc", "1")).key();
+  ///
+  /// for name in ["dataset.b", "dataset.a", "dataset.c"] {
+  ///   tier.pin(name, &key)?;
+  /// }
+  ///
+  /// let skip = BTreeSet::from(["dataset.c".to_owned()]);
+  /// let names: Vec<String> = tier.pins("dataset.", &skip)?.into_iter().map(|(name, _)| name).collect();
+  /// assert_eq!(names, ["dataset.a", "dataset.b"]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pins(&self, _prefix: &str, _skip: &BTreeSet<String>) -> Result<Vec<(String, Key)>, StoreError> {
+    Ok(Vec::new())
+  }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

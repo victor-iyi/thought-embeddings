@@ -3,19 +3,6 @@
 use color_eyre::eyre::{Result, eyre};
 use the::verdict::{Gallery, GallerySpec, Readings};
 
-/// The distinct stimuli of `readings`, sorted: the texts of a text gallery that has no table of its own.
-pub(super) fn stimuli(readings: &Readings) -> Vec<u64> {
-  let mut texts: Vec<u64> = (0..readings.len())
-    .map(|row| readings.stimulus(row))
-    .filter(|&stimulus| stimulus != 0)
-    .collect();
-
-  texts.sort_unstable();
-  texts.dedup();
-
-  texts
-}
-
 /// The gallery `spec` names: `queries` ranked among every reading (a reader gallery) or among `texts` (a text
 /// gallery, whose lengths are the median word counts of each text's readings).
 ///

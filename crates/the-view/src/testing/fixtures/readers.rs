@@ -1,10 +1,12 @@
 //! The `readers` fixtures: six subjects in two tasks with shared and near-duplicate stimuli, and the variants
 //! the splits are tested on.
 
-use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, RecordingId, SignalForm, StreamKind, Unit};
+use the_ir::{
+  ChannelKind, DatasetId, Event, EventKind, IrError, Level, Paradigm, RecordingId, SignalForm, StreamKind, Unit,
+};
 use the_store::{Key, Store};
 
-use crate::testing::build::{card, id, montage, publish, samples};
+use crate::testing::build::{Cap, card, id, publish, samples};
 use crate::testing::{STIMULI, TWINS};
 
 /// Builds and pins dataset `id`: six subjects in two tasks with shared and near-duplicate stimuli.
@@ -19,6 +21,23 @@ use crate::testing::{STIMULI, TWINS};
 /// [`IrError`] if anything cannot be written or published.
 pub fn readers(store: &Store, id: &str) -> Result<Key, IrError> {
   readers_shaped(store, id, Shape::default())
+}
+
+/// [`readers`] with every EEG channel placed (a template on a golden-angle spiral over a 9 cm half sphere): the same
+/// recordings, sample for sample, with channel positions.
+///
+/// # Errors
+///
+/// [`IrError`] if anything cannot be written or published.
+pub fn cap_readers(store: &Store, id: &str) -> Result<Key, IrError> {
+  readers_shaped(
+    store,
+    id,
+    Shape {
+      cap: Cap::Spiral,
+      ..Shape::default()
+    },
+  )
 }
 
 /// [`readers`] without S6's `listen` recording: a subject that never did one task.
@@ -101,6 +120,8 @@ struct Shape {
   odd: bool,
   /// Whether [`sparse_readers`]' subject is added.
   sparse: bool,
+  /// Whether the channels have positions.
+  cap: Cap,
 }
 
 /// [`readers`] with what `shape` leaves out, moves or adds; the default shape is [`readers`] itself.
@@ -110,6 +131,9 @@ struct Shape {
 /// [`IrError`] if anything cannot be written or published.
 fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let mut ids: Vec<RecordingId> = (1..=6)
     .flat_map(|n| ["read", "listen"].map(|task| self::id(id, &format!("S{n}"), task)))
@@ -129,7 +153,10 @@ fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError>
     ..self::id(id, "grand", "read")
   });
 
-  let tasks: Vec<(String, String)> = ids.iter().map(|r| (r.task.clone(), r.subject.clone())).collect();
+  let tasks: Vec<(String, String)> = ids
+    .iter()
+    .map(|r| (r.task.to_string(), r.subject.to_string()))
+    .collect();
 
   publish(
     store,
@@ -143,7 +170,7 @@ fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError>
         StreamKind::Neural,
         250.0,
         "synthetic",
-        montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
+        shape.cap.montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
       )?;
 
       let (task, subject) = &tasks[ordinal];

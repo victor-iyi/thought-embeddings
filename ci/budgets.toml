@@ -84,6 +84,10 @@ wall_secs = 10
 rss_mib = 15
 wall_secs = 10
 
+[binary."the-bench:bench/compute"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-bench:bench/corpus"]
 rss_mib = 15
 wall_secs = 10
@@ -91,6 +95,10 @@ wall_secs = 10
 [binary."the-bench:bench/data"]
 rss_mib = 23
 wall_secs = 10
+
+[binary."the-bench:bench/feed"]
+rss_mib = 68
+wall_secs = 27
 
 [binary."the-bench:bench/formats"]
 rss_mib = 17
@@ -104,9 +112,25 @@ wall_secs = 10
 rss_mib = 15
 wall_secs = 10
 
+[binary."the-bench:bench/nn"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-bench:bench/runs"]
+rss_mib = 38
+wall_secs = 28
+
 [binary."the-bench:bench/store"]
 rss_mib = 18
 wall_secs = 10
+
+[binary."the-bench:bench/text"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-bench:bench/train"]
+rss_mib = 78
+wall_secs = 34
 
 [binary."the-bench:bench/verdict"]
 rss_mib = 15
@@ -116,13 +140,17 @@ wall_secs = 10
 rss_mib = 23
 wall_secs = 10
 
+[binary."the-bench:bench/weights"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-bench:corpus"]
 rss_mib = 15
 wall_secs = 10
 
 [binary."the-bench:lib"]
-rss_mib = 129
-wall_secs = 18
+rss_mib = 213
+wall_secs = 81
 
 [binary."the-bench:process"]
 rss_mib = 54
@@ -136,6 +164,14 @@ wall_secs = 10
 rss_mib = 215
 wall_secs = 10
 
+[binary."the-cli:dash"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-cli:devices"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-cli:ingest"]
 rss_mib = 32
 wall_secs = 10
@@ -144,9 +180,21 @@ wall_secs = 10
 rss_mib = 227
 wall_secs = 24
 
+[binary."the-cli:models"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-cli:obtain"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-cli:portability"]
 rss_mib = 215
 wall_secs = 10
+
+[binary."the-cli:runs"]
+rss_mib = 512
+wall_secs = 300
 
 [binary."the-cli:shipped"]
 rss_mib = 98
@@ -164,9 +212,73 @@ wall_secs = 10
 rss_mib = 215
 wall_secs = 10
 
+[binary."the-cli:train"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-cli:verdict"]
 rss_mib = 35
 wall_secs = 14
+
+[binary."the-cli:weights"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-compute:config_read"]
+rss_mib = 8
+wall_secs = 30
+
+[binary."the-compute:counter"]
+rss_mib = 8
+wall_secs = 30
+
+[binary."the-compute:devices"]
+rss_mib = 8
+wall_secs = 60
+
+[binary."the-compute:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-compute:numerics"]
+rss_mib = 8
+wall_secs = 30
+
+[binary."the-compute:runtime"]
+rss_mib = 8
+wall_secs = 60
+
+[binary."the-dash:api"]
+rss_mib = 77
+wall_secs = 45
+
+[binary."the-dash:assets"]
+rss_mib = 17
+wall_secs = 23
+
+[binary."the-dash:control"]
+rss_mib = 36
+wall_secs = 24
+
+[binary."the-dash:http"]
+rss_mib = 50
+wall_secs = 31
+
+[binary."the-dash:lib"]
+rss_mib = 137
+wall_secs = 57
+
+[binary."the-dash:palette"]
+rss_mib = 4
+wall_secs = 23
+
+[binary."the-dash:snapshot"]
+rss_mib = 56
+wall_secs = 12
+
+[binary."the-dash:stream"]
+rss_mib = 39
+wall_secs = 26
 
 [binary."the-data:lib"]
 rss_mib = 38
@@ -200,12 +312,44 @@ wall_secs = 13
 rss_mib = 38
 wall_secs = 22
 
+[binary."the-formats:inspect"]
+rss_mib = 16
+wall_secs = 30
+
+[binary."the-formats:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-formats:onnx"]
+rss_mib = 16
+wall_secs = 30
+
+[binary."the-formats:safetensors"]
+rss_mib = 16
+wall_secs = 30
+
+[binary."the-formats:torch"]
+rss_mib = 16
+wall_secs = 30
+
+[binary."the-hub:fetch"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-hub:lib"]
+rss_mib = 51
+wall_secs = 12
+
+[binary."the-hub:registry"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-ingest:engine"]
 rss_mib = 18
 wall_secs = 21
 
 [binary."the-ingest:lib"]
-rss_mib = 56
+rss_mib = 150
 wall_secs = 11
 
 [binary."the-ir:dataset"]
@@ -228,20 +372,144 @@ wall_secs = 10
 rss_mib = 8
 wall_secs = 10
 
+[binary."the-kernels:harness"]
+rss_mib = 64
+wall_secs = 60
+
 [binary."the-kernels:lib"]
 rss_mib = 5
 wall_secs = 10
+
+[binary."the-kernels:oracle"]
+rss_mib = 64
+wall_secs = 60
 
 [binary."the-lens:lib"]
 rss_mib = 5
 wall_secs = 10
 
+[binary."the-lockfile:lib"]
+rss_mib = 37
+wall_secs = 10
+
+[binary."the-macros:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-nn:constants"]
+rss_mib = 23
+wall_secs = 10
+
+[binary."the-nn:counts"]
+rss_mib = 197
+wall_secs = 29
+
+[binary."the-nn:dropout"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-nn:init"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-nn:lib"]
 rss_mib = 5
 wall_secs = 10
 
+[binary."the-nn:masks"]
+rss_mib = 390
+wall_secs = 32
+
+[binary."the-nn:onnx"]
+rss_mib = 93
+wall_secs = 10
+
+[binary."the-nn:precision"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-nn:reference"]
+rss_mib = 315
+wall_secs = 48
+
+[binary."the-nn:weights"]
+rss_mib = 22
+wall_secs = 23
+
+[binary."the-nn:windowed"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:attempt"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:claims"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:control"]
+rss_mib = 16
+wall_secs = 60
+
+[binary."the-runs:diff"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:events"]
+rss_mib = 16
+wall_secs = 30
+
+[binary."the-runs:export"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:follow"]
+rss_mib = 32
+wall_secs = 60
+
+[binary."the-runs:journal"]
+rss_mib = 32
+wall_secs = 60
+
+[binary."the-runs:lib"]
+rss_mib = 62
+wall_secs = 86
+
+[binary."the-runs:list"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:plan"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:retention"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-runs:segments"]
+rss_mib = 32
+wall_secs = 60
+
+[binary."the-runs:upload"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-store:areas"]
+rss_mib = 8
+wall_secs = 10
+
 [binary."the-store:blob"]
 rss_mib = 41
+wall_secs = 10
+
+[binary."the-store:claims"]
+rss_mib = 8
+wall_secs = 36
+
+[binary."the-store:closed"]
+rss_mib = 5
 wall_secs = 10
 
 [binary."the-store:environment"]
@@ -272,6 +540,10 @@ wall_secs = 27
 rss_mib = 15
 wall_secs = 26
 
+[binary."the-store:map"]
+rss_mib = 23
+wall_secs = 10
+
 [binary."the-store:npy"]
 rss_mib = 36
 wall_secs = 10
@@ -279,6 +551,10 @@ wall_secs = 10
 [binary."the-store:npy_rows"]
 rss_mib = 5
 wall_secs = 10
+
+[binary."the-store:push"]
+rss_mib = 8
+wall_secs = 36
 
 [binary."the-store:sources"]
 rss_mib = 17
@@ -290,11 +566,15 @@ wall_secs = 10
 
 [binary."the-store:tiers"]
 rss_mib = 8
-wall_secs = 10
+wall_secs = 36
 
 [binary."the-store:verify_many"]
 rss_mib = 11
 wall_secs = 11
+
+[binary."the-stub-gen:bin/the-stub-gen"]
+rss_mib = 512
+wall_secs = 300
 
 [binary."the-telepath:lib"]
 rss_mib = 5
@@ -312,37 +592,157 @@ wall_secs = 10
 rss_mib = 8
 wall_secs = 10
 
-[binary."the-train:lib"]
+[binary."the-text:bert"]
+rss_mib = 72
+wall_secs = 27
+
+[binary."the-text:lib"]
 rss_mib = 5
 wall_secs = 10
+
+[binary."the-text:statics"]
+rss_mib = 23
+wall_secs = 26
+
+[binary."the-text:targets"]
+rss_mib = 93
+wall_secs = 39
+
+[binary."the-text:tokenize"]
+rss_mib = 27
+wall_secs = 25
+
+[binary."the-train:agnostic"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:catalog"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:feed"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:gradcache"]
+rss_mib = 20
+wall_secs = 10
+
+[binary."the-train:heldout"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:lib"]
+rss_mib = 263
+wall_secs = 270
+
+[binary."the-train:lifecycle"]
+rss_mib = 27
+wall_secs = 23
+
+[binary."the-train:matrix"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:objective"]
+rss_mib = 30
+wall_secs = 10
+
+[binary."the-train:optim"]
+rss_mib = 12
+wall_secs = 10
+
+[binary."the-train:overfit"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:recipe"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:resume"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:sampler"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-train:workers"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-verdict:brute_force"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-verdict:floors"]
+rss_mib = 512
+wall_secs = 300
 
 [binary."the-verdict:frames"]
 rss_mib = 50
 wall_secs = 16
 
+[binary."the-verdict:gaze"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-verdict:honesty"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-verdict:lib"]
-rss_mib = 8
-wall_secs = 10
+rss_mib = 72
+wall_secs = 28
 
 [binary."the-verdict:npz"]
 rss_mib = 6
 wall_secs = 10
 
-[binary."the-verdict:parity"]
-rss_mib = 14
-wall_secs = 10
+[binary."the-verdict:probe"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-verdict:report"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-verdict:scorecards"]
+rss_mib = 512
+wall_secs = 300
 
 [binary."the-verdict:scoring"]
 rss_mib = 8
 wall_secs = 10
 
+[binary."the-verdict:sharing"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-verdict:text_vectors"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-verdict:threads"]
 rss_mib = 14
 wall_secs = 10
 
+[binary."the-verdict:units"]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-view:accessors"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the-view:band"]
 rss_mib = 98
 wall_secs = 57
+
+[binary."the-view:cancel"]
+rss_mib = 512
+wall_secs = 300
 
 [binary."the-view:cohort"]
 rss_mib = 24
@@ -357,8 +757,8 @@ rss_mib = 111
 wall_secs = 25
 
 [binary."the-view:lib"]
-rss_mib = 63
-wall_secs = 10
+rss_mib = 122
+wall_secs = 184
 
 [binary."the-view:masks"]
 rss_mib = 65
@@ -368,27 +768,43 @@ wall_secs = 25
 rss_mib = 21
 wall_secs = 34
 
+[binary."the-view:positions"]
+rss_mib = 96
+wall_secs = 90
+
 [binary."the-view:splits"]
 rss_mib = 59
 wall_secs = 39
 
+[binary."the-view:units"]
+rss_mib = 128
+wall_secs = 45
+
+[binary."the:demo"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the:docs_citations"]
 rss_mib = 6
-wall_secs = 10
-
-[binary."the:docs_crates"]
-rss_mib = 5
 wall_secs = 10
 
 [binary."the:lib"]
 rss_mib = 11
 wall_secs = 10
 
+[binary."the:licences"]
+rss_mib = 512
+wall_secs = 300
+
 [binary."the:open_store"]
 rss_mib = 5
 wall_secs = 10
 
 [binary."the:pipeline_example"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the:standalone"]
 rss_mib = 6
 wall_secs = 10
 
@@ -404,50 +820,1022 @@ wall_secs = 10
 rss_mib = 20
 wall_secs = 10
 
+[binary."the:zuco_fit"]
+rss_mib = 53
+wall_secs = 90
+
+[binary."the:zuco_prepare"]
+rss_mib = 45
+wall_secs = 64
+
+[macos.binary."the-adapter:adapter"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-adapter:ahead"]
+rss_mib = 20
+wall_secs = 10
+
+[macos.binary."the-adapter:census"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-adapter:example/hdf5_walk"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-adapter:example/mat73_read"]
+rss_mib = 21
+wall_secs = 10
+
+[macos.binary."the-adapter:example/mat_stream"]
+rss_mib = 21
+wall_secs = 10
+
+[macos.binary."the-adapter:example/mat_tree"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-adapter:lib"]
+rss_mib = 449
+wall_secs = 10
+
+[macos.binary."the-adapter:mat73_chunks"]
+rss_mib = 521
+wall_secs = 12
+
+[macos.binary."the-adapter:mat73_layouts"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-adapter:mat73_libhdf5"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-adapter:mat73_proptest"]
+rss_mib = 15
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_checksum"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_errors"]
+rss_mib = 30
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_file"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_malformed"]
+rss_mib = 657
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_proptest"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_reads"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_types"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-adapter:mat_values"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-adapter:probe"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-adapter:source"]
+rss_mib = 36
+wall_secs = 10
+
+[macos.binary."the-bench:alloc"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-bench:bench/compute"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the-bench:bench/corpus"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-bench:bench/dash"]
+rss_mib = 45
+wall_secs = 13
+
+[macos.binary."the-bench:bench/data"]
+rss_mib = 29
+wall_secs = 10
+
+[macos.binary."the-bench:bench/feed"]
+rss_mib = 66
+wall_secs = 10
+
+[macos.binary."the-bench:bench/formats"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-bench:bench/ingest"]
+rss_mib = 29
+wall_secs = 13
+
+[macos.binary."the-bench:bench/io"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-bench:bench/ir"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-bench:bench/journey"]
+rss_mib = 89
+wall_secs = 36
+
+[macos.binary."the-bench:bench/net"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-bench:bench/nn"]
+rss_mib = 35
+wall_secs = 10
+
+[macos.binary."the-bench:bench/runs"]
+rss_mib = 56
+wall_secs = 14
+
+[macos.binary."the-bench:bench/store"]
+rss_mib = 27
+wall_secs = 10
+
+[macos.binary."the-bench:bench/text"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-bench:bench/train"]
+rss_mib = 69
+wall_secs = 39
+
+[macos.binary."the-bench:bench/verdict"]
+rss_mib = 29
+wall_secs = 10
+
+[macos.binary."the-bench:bench/view"]
+rss_mib = 306
+wall_secs = 52
+
+[macos.binary."the-bench:bench/weights"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the-bench:corpus"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-bench:lib"]
+rss_mib = 647
+wall_secs = 106
+
+[macos.binary."the-bench:process"]
+rss_mib = 60
+wall_secs = 10
+
+[macos.binary."the-cli:bin/the"]
+rss_mib = 59
+wall_secs = 10
+
+[macos.binary."the-cli:commands"]
+rss_mib = 230
+wall_secs = 10
+
+[macos.binary."the-cli:dash"]
+rss_mib = 99
+wall_secs = 23
+
+[macos.binary."the-cli:devices"]
+rss_mib = 77
+wall_secs = 10
+
+[macos.binary."the-cli:ingest"]
+rss_mib = 44
+wall_secs = 10
+
+[macos.binary."the-cli:interrupt"]
+rss_mib = 243
+wall_secs = 38
+
+[macos.binary."the-cli:models"]
+rss_mib = 60
+wall_secs = 30
+
+[macos.binary."the-cli:obtain"]
+rss_mib = 53
+wall_secs = 12
+
+[macos.binary."the-cli:portability"]
+rss_mib = 230
+wall_secs = 10
+
+[macos.binary."the-cli:runs"]
+rss_mib = 69
+wall_secs = 18
+
+[macos.binary."the-cli:shipped"]
+rss_mib = 251
+wall_secs = 10
+
+[macos.binary."the-cli:store"]
+rss_mib = 27
+wall_secs = 10
+
+[macos.binary."the-cli:tables"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-cli:telemetry"]
+rss_mib = 231
+wall_secs = 10
+
+[macos.binary."the-cli:train"]
+rss_mib = 96
+wall_secs = 110
+
+[macos.binary."the-cli:verdict"]
+rss_mib = 50
+wall_secs = 18
+
+[macos.binary."the-cli:weights"]
+rss_mib = 125
+wall_secs = 63
+
+[macos.binary."the-compute:config_read"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-compute:counter"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-compute:devices"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-compute:example/devices"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-compute:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-compute:numerics"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-compute:runtime"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-dash:api"]
+rss_mib = 60
+wall_secs = 21
+
+[macos.binary."the-dash:assets"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the-dash:control"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-dash:example/serve_synthetic"]
+rss_mib = 32
+wall_secs = 21
+
+[macos.binary."the-dash:http"]
+rss_mib = 53
+wall_secs = 29
+
+[macos.binary."the-dash:lib"]
+rss_mib = 138
+wall_secs = 66
+
+[macos.binary."the-dash:palette"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-dash:snapshot"]
+rss_mib = 62
+wall_secs = 10
+
+[macos.binary."the-dash:stream"]
+rss_mib = 35
+wall_secs = 10
+
+[macos.binary."the-data:example/zuco1_l2"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-data:example/zuco_fixture"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-data:example/zuco_parity"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-data:example/zuco_walkthrough"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the-data:lib"]
+rss_mib = 51
+wall_secs = 10
+
+[macos.binary."the-data:mat_corpus"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-data:nofile"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-data:zuco_corpus"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-data:zuco_edges"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the-data:zuco_golden"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-data:zuco_ir"]
+rss_mib = 39
+wall_secs = 10
+
+[macos.binary."the-data:zuco_l2"]
+rss_mib = 44
+wall_secs = 18
+
+[macos.binary."the-formats:example/inspect"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-formats:inspect"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-formats:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-formats:onnx"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-formats:safetensors"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-formats:torch"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-hub:fetch"]
+rss_mib = 29
+wall_secs = 10
+
+[macos.binary."the-hub:lib"]
+rss_mib = 53
+wall_secs = 13
+
+[macos.binary."the-hub:registry"]
+rss_mib = 36
+wall_secs = 10
+
+[macos.binary."the-ingest:engine"]
+rss_mib = 30
+wall_secs = 26
+
+[macos.binary."the-ingest:example/csv_dataset"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-ingest:example/resume_build"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-ingest:lib"]
+rss_mib = 213
+wall_secs = 42
+
+[macos.binary."the-io:example/bridge"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-io:lib"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-ir:dataset"]
+rss_mib = 14
+wall_secs = 10
+
+[macos.binary."the-ir:example/adopt_part"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-ir:example/lower_and_read"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-ir:example/stream_span"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-ir:lib"]
+rss_mib = 29
+wall_secs = 10
+
+[macos.binary."the-ir:roundtrip"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the-ir:tamper"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-ir:writer"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-kernels:harness"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-kernels:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-kernels:oracle"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the-lens:lens"]
+rss_mib = 53
+wall_secs = 22
+
+[macos.binary."the-lens:lib"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-macros:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-nn:brain"]
+rss_mib = 42
+wall_secs = 10
+
+[macos.binary."the-nn:constants"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-nn:counts"]
+rss_mib = 138
+wall_secs = 10
+
+[macos.binary."the-nn:dropout"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-nn:example/cost"]
+rss_mib = 3
+wall_secs = 10
+
+[macos.binary."the-nn:example/encoder_shapes"]
+rss_mib = 63
+wall_secs = 10
+
+[macos.binary."the-nn:example/weight_formats"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-nn:init"]
+rss_mib = 56
+wall_secs = 10
+
+[macos.binary."the-nn:lib"]
+rss_mib = 14
+wall_secs = 10
+
+[macos.binary."the-nn:masks"]
+rss_mib = 272
+wall_secs = 10
+
+[macos.binary."the-nn:onnx"]
+rss_mib = 77
+wall_secs = 10
+
+[macos.binary."the-nn:precision"]
+rss_mib = 35
+wall_secs = 10
+
+[macos.binary."the-nn:reference"]
+rss_mib = 261
+wall_secs = 23
+
+[macos.binary."the-nn:weights"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-nn:windowed"]
+rss_mib = 704
+wall_secs = 10
+
+[macos.binary."the-runs:attempt"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-runs:claims"]
+rss_mib = 14
+wall_secs = 10
+
+[macos.binary."the-runs:control"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-runs:diff"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-runs:events"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-runs:example/read_events"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-runs:export"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-runs:follow"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-runs:journal"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-runs:lib"]
+rss_mib = 59
+wall_secs = 98
+
+[macos.binary."the-runs:list"]
+rss_mib = 20
+wall_secs = 13
+
+[macos.binary."the-runs:plan"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-runs:retention"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-runs:segments"]
+rss_mib = 17
+wall_secs = 11
+
+[macos.binary."the-runs:upload"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-store:areas"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-store:blob"]
+rss_mib = 42
+wall_secs = 10
+
+[macos.binary."the-store:claims"]
+rss_mib = 8
+wall_secs = 45
+
+[macos.binary."the-store:closed"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-store:environment"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-store:example/early_cutoff"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-store:example/resume"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-store:example/walkthrough"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-store:gc"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-store:keyed_after"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-store:lib"]
+rss_mib = 150
+wall_secs = 190
+
+[macos.binary."the-store:lifecycle"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-store:listing"]
+rss_mib = 11
+wall_secs = 22
+
+[macos.binary."the-store:maintenance"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-store:map"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-store:npy"]
+rss_mib = 35
+wall_secs = 10
+
+[macos.binary."the-store:npy_rows"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-store:push"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-store:sources"]
+rss_mib = 20
+wall_secs = 10
+
+[macos.binary."the-store:store"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-store:tiers"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-store:verify_many"]
+rss_mib = 11
+wall_secs = 10
+
 [macos.binary."the-stub-gen:bin/the-stub-gen"]
 rss_mib = 9
 wall_secs = 10
 
-[macos.binary."the-verdict:frames"]
-rss_mib = 56
-wall_secs = 13
+[macos.binary."the-telepath:lib"]
+rss_mib = 5
+wall_secs = 10
 
-[macos.binary."the-verdict:honesty"]
+[macos.binary."the-testguard:bin/testguard"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-testguard:guard"]
+rss_mib = 245
+wall_secs = 28
+
+[macos.binary."the-testguard:lib"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-text:bert"]
+rss_mib = 42
+wall_secs = 10
+
+[macos.binary."the-text:example/tiny_text_targets"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-text:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[macos.binary."the-text:statics"]
+rss_mib = 15
+wall_secs = 10
+
+[macos.binary."the-text:targets"]
+rss_mib = 59
+wall_secs = 10
+
+[macos.binary."the-text:tokenize"]
+rss_mib = 18
+wall_secs = 10
+
+[macos.binary."the-text:words"]
+rss_mib = 33
+wall_secs = 10
+
+[macos.binary."the-train:agnostic"]
+rss_mib = 227
+wall_secs = 39
+
+[macos.binary."the-train:catalog"]
+rss_mib = 56
+wall_secs = 12
+
+[macos.binary."the-train:caton"]
+rss_mib = 63
+wall_secs = 10
+
+[macos.binary."the-train:example/bandit"]
+rss_mib = 17
+wall_secs = 10
+
+[macos.binary."the-train:example/pause_resume"]
+rss_mib = 177
+wall_secs = 16
+
+[macos.binary."the-train:example/scratch_run"]
+rss_mib = 47
+wall_secs = 10
+
+[macos.binary."the-train:example/swap_a_part"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the-train:feed"]
+rss_mib = 101
+wall_secs = 84
+
+[macos.binary."the-train:gradcache"]
+rss_mib = 44
+wall_secs = 10
+
+[macos.binary."the-train:heldout"]
+rss_mib = 69
+wall_secs = 81
+
+[macos.binary."the-train:lib"]
+rss_mib = 312
+wall_secs = 396
+
+[macos.binary."the-train:lifecycle"]
+rss_mib = 30
+wall_secs = 80
+
+[macos.binary."the-train:matrix"]
+rss_mib = 111
+wall_secs = 17
+
+[macos.binary."the-train:objective"]
+rss_mib = 32
+wall_secs = 10
+
+[macos.binary."the-train:optim"]
+rss_mib = 30
+wall_secs = 10
+
+[macos.binary."the-train:overfit"]
+rss_mib = 74
+wall_secs = 20
+
+[macos.binary."the-train:recipe"]
+rss_mib = 39
+wall_secs = 15
+
+[macos.binary."the-train:resume"]
+rss_mib = 59
+wall_secs = 76
+
+[macos.binary."the-train:sampler"]
+rss_mib = 71
+wall_secs = 34
+
+[macos.binary."the-train:workers"]
+rss_mib = 75
+wall_secs = 96
+
+[macos.binary."the-verdict:brute_force"]
 rss_mib = 11
 wall_secs = 10
 
-[macos.binary."the-verdict:lib"]
-rss_mib = 9
+[macos.binary."the-verdict:example/reading_gallery"]
+rss_mib = 21
 wall_secs = 10
+
+[macos.binary."the-verdict:example/trial_gallery"]
+rss_mib = 42
+wall_secs = 10
+
+[macos.binary."the-verdict:floors"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-verdict:frames"]
+rss_mib = 54
+wall_secs = 21
+
+[macos.binary."the-verdict:gaze"]
+rss_mib = 51
+wall_secs = 10
+
+[macos.binary."the-verdict:honesty"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the-verdict:lib"]
+rss_mib = 72
+wall_secs = 87
 
 [macos.binary."the-verdict:npz"]
 rss_mib = 6
 wall_secs = 10
 
-[macos.binary."the-verdict:parity"]
-rss_mib = 14
+[macos.binary."the-verdict:probe"]
+rss_mib = 17
 wall_secs = 10
 
-[macos.binary."the-verdict:scorecards"]
+[macos.binary."the-verdict:report"]
 rss_mib = 12
 wall_secs = 10
 
+[macos.binary."the-verdict:scorecards"]
+rss_mib = 14
+wall_secs = 10
+
 [macos.binary."the-verdict:scoring"]
-rss_mib = 11
+rss_mib = 14
 wall_secs = 10
 
 [macos.binary."the-verdict:sharing"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-verdict:text_vectors"]
 rss_mib = 8
 wall_secs = 10
 
 [macos.binary."the-verdict:threads"]
-rss_mib = 17
-wall_secs = 12
+rss_mib = 15
+wall_secs = 25
 
-[macos.binary."the-view:accessors"]
-rss_mib = 50
+[macos.binary."the-verdict:units"]
+rss_mib = 51
+wall_secs = 14
+
+[macos.binary."the-verdict:vocab"]
+rss_mib = 6
 wall_secs = 10
 
+[macos.binary."the-view:accessors"]
+rss_mib = 39
+wall_secs = 10
+
+[macos.binary."the-view:band"]
+rss_mib = 153
+wall_secs = 95
+
 [macos.binary."the-view:cancel"]
-rss_mib = 114
-wall_secs = 22
+rss_mib = 108
+wall_secs = 46
+
+[macos.binary."the-view:cohort"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the-view:epochs"]
+rss_mib = 57
+wall_secs = 13
+
+[macos.binary."the-view:example/fold_to_samples"]
+rss_mib = 20
+wall_secs = 10
+
+[macos.binary."the-view:example/train_batches"]
+rss_mib = 72
+wall_secs = 10
+
+[macos.binary."the-view:frames"]
+rss_mib = 107
+wall_secs = 35
+
+[macos.binary."the-view:lib"]
+rss_mib = 126
+wall_secs = 284
+
+[macos.binary."the-view:masks"]
+rss_mib = 56
+wall_secs = 35
+
+[macos.binary."the-view:nan"]
+rss_mib = 21
+wall_secs = 40
+
+[macos.binary."the-view:positions"]
+rss_mib = 68
+wall_secs = 85
+
+[macos.binary."the-view:splits"]
+rss_mib = 56
+wall_secs = 67
+
+[macos.binary."the-view:units"]
+rss_mib = 126
+wall_secs = 45
+
+[macos.binary."the:demo"]
+rss_mib = 209
+wall_secs = 17
+
+[macos.binary."the:docs_citations"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the:example/demo_workspace"]
+rss_mib = 47
+wall_secs = 10
+
+[macos.binary."the:example/epochs"]
+rss_mib = 23
+wall_secs = 10
+
+[macos.binary."the:example/masks"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the:example/pipeline"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the:example/sentence_eeg"]
+rss_mib = 20
+wall_secs = 10
+
+[macos.binary."the:example/splits"]
+rss_mib = 24
+wall_secs = 10
+
+[macos.binary."the:lib"]
+rss_mib = 71
+wall_secs = 13
+
+[macos.binary."the:licences"]
+rss_mib = 252
+wall_secs = 10
+
+[macos.binary."the:open_store"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the:pipeline_example"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the:standalone"]
+rss_mib = 47
+wall_secs = 10
+
+[macos.binary."the:telemetry_env"]
+rss_mib = 96
+wall_secs = 10
+
+[macos.binary."the:telemetry_once"]
+rss_mib = 14
+wall_secs = 10
+
+[macos.binary."the:view_examples"]
+rss_mib = 26
+wall_secs = 10
+
+[macos.binary."the:zuco_fit"]
+rss_mib = 48
+wall_secs = 74
+
+[macos.binary."the:zuco_prepare"]
+rss_mib = 48
+wall_secs = 56

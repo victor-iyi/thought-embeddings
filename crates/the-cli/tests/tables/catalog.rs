@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use the::ir::{Capability, Requirement};
 use toml::{Table, Value};
 
-use crate::{TestResult, catalogue, registry, strings, tables, text};
+use crate::{TestResult, catalogue, registry, strings, tables, text, workspace};
 
 /// Basis fields a retrieval number must carry, or name in `unrecorded` when its source does not print them.
 const RETRIEVAL_BASIS: [&str; 4] = ["gallery_size", "queries", "positives", "chance"];
@@ -27,7 +27,7 @@ const EVIDENCE_TEXT: [&str; 8] = [
 const EVIDENCE_KINDS: [&str; 2] = ["retrieval", "probe"];
 
 /// Boolean labels every evidence record carries.
-const EVIDENCE_FLAGS: [&str; 3] = ["stale", "test_selected", "verified"];
+const EVIDENCE_FLAGS: [&str; 2] = ["test_selected", "verified"];
 
 /// Whether a capability list (by name) meets one requirement, parsed by the IR's own rule (`a|b` is met by either).
 fn satisfies(capabilities: &HashSet<&str>, requirement: &str) -> Result<bool, Box<dyn std::error::Error>> {
@@ -62,7 +62,7 @@ fn number(table: &Table, key: &str) -> Option<f64> {
 #[test]
 fn names_are_unique_and_honour_someone() -> TestResult {
   let catalogue = catalogue()?;
-  assert_eq!(catalogue["schema"].as_integer(), Some(2));
+  assert_eq!(catalogue["schema"].as_integer(), Some(3));
 
   let experiments = experiments(&catalogue);
 
@@ -100,8 +100,8 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
     assert!(text(source, "path").is_some(), "source {key} has a path");
 
     assert!(
-      text(source, "drive_id").is_some() || text(source, "repository").is_some(),
-      "source {key} names a Drive file or a repository"
+      text(source, "run").is_some() || text(source, "repository").is_some(),
+      "source {key} names a run or a repository"
     );
   }
 
@@ -210,8 +210,7 @@ fn hit_rates_and_chance_agree_with_their_counts() -> TestResult {
         );
       }
 
-      // On a full gallery, Top-1 chance is positives over gallery size; a gallery given without its positives is
-      // the effective one Python prints (1/chance, in sentence-equivalents).
+      // On a full gallery, Top-1 chance is positives over gallery size; a record that names no positives has one.
       let full = text(record, "gallery").is_some_and(|gallery| gallery.starts_with("full"));
 
       if let (true, true, Some(chance), Some(size)) = (
@@ -375,6 +374,90 @@ fn every_scheduled_experiment_fits_its_datasets_and_protocols() -> TestResult {
         );
       }
     }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn recipes_arms_and_extensions_name_things_that_exist() -> TestResult {
+  let catalogue = catalogue()?;
+  let experiments = experiments(&catalogue);
+  let folder = workspace().join("experiments");
+
+  let names: HashSet<&str> = experiments.iter().filter_map(|e| text(e, "name")).collect();
+
+  for experiment in &experiments {
+    let name = text(experiment, "name").ok_or("every experiment has a name")?;
+
+    if let Some(recipe) = experiment.get("recipe") {
+      let path = recipe.as_str().ok_or_else(|| format!("{name}: `recipe` is a path"))?;
+
+      assert!(
+        folder.join(path).is_file(),
+        "{name}: recipe {path} is not a file under experiments/"
+      );
+
+      assert!(
+        experiment
+          .get("seeds")
+          .and_then(Value::as_array)
+          .is_some_and(|seeds| !seeds.is_empty() && seeds.iter().all(Value::is_integer)),
+        "{name}: a recipe runs on at least one integer seed"
+      );
+    }
+
+    let scheduled = strings(experiment, "datasets");
+
+    if let Some(tasks) = experiment.get("tasks") {
+      let tasks = tasks
+        .as_table()
+        .ok_or_else(|| format!("{name}: `tasks` maps datasets to tasks"))?;
+
+      for dataset in tasks.keys() {
+        assert!(
+          scheduled.contains(&dataset.as_str()),
+          "{name}: tasks are given for {dataset}, which the experiment is not scheduled on"
+        );
+      }
+    }
+
+    let mut arms = HashSet::new();
+
+    for arm in tables(experiment, "arm") {
+      let arm = text(arm, "name").ok_or_else(|| format!("{name}: every arm has a name"))?;
+
+      assert!(arms.insert(arm), "{name}: arm {arm} is listed twice");
+    }
+
+    if let Some(base) = experiment.get("extends") {
+      let base = base
+        .as_str()
+        .ok_or_else(|| format!("{name}: `extends` names an experiment"))?;
+
+      assert!(
+        base != name && names.contains(base),
+        "{name}: extends {base}, which is not another experiment of the catalogue"
+      );
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn an_experiment_is_unmeasured_exactly_when_it_has_no_evidence() -> TestResult {
+  let catalogue = catalogue()?;
+
+  for experiment in experiments(&catalogue) {
+    let name = text(experiment, "name").unwrap_or("?");
+    let unmeasured = text(experiment, "status") == Some("unmeasured");
+
+    assert_eq!(
+      unmeasured,
+      evidence(experiment).is_empty(),
+      "{name}: `status = \"unmeasured\"` holds exactly when the experiment has no evidence record"
+    );
   }
 
   Ok(())

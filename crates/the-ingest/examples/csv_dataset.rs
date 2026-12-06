@@ -27,14 +27,14 @@ use std::path::Path;
 
 use the_ingest::{Adapter, IngestError, Job, Lowering, Options, Source, Unit, build};
 use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, Event, EventKind, Level, Modality, Montage, Paradigm,
-  Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Montage,
+  Paradigm, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId,
 };
 use the_store::{FileEntry, Producer, Store, producer};
 
 fn main() -> Result<(), Box<dyn Error>> {
   // 1. A source folder of two subjects, and a store, in a scratch folder that is removed at the end.
-  let work = scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let root = work.path().join(DATASET);
   fs::create_dir_all(&root)?;
   fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
@@ -96,14 +96,14 @@ const RATE_HZ: f64 = 100.0;
 struct Csv;
 
 impl Adapter for Csv {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   /// Provenance, licence and what the source already did to the data (nothing, here).
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: DATASET.to_owned(),
+      id: const { DatasetId::from_static(DATASET) },
       name: "CSV demo".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -178,10 +178,10 @@ impl Adapter for Csv {
     let path = source.path().to_path_buf();
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: input.unit.subject.clone(),
+      dataset: const { DatasetId::from_static(DATASET) },
+      subject: SubjectId::new(input.unit.subject.clone()),
       session: None,
-      task: "read".to_owned(),
+      task: TaskId::new("read"),
       run: None,
       aggregate: false,
     };
@@ -268,15 +268,4 @@ impl Adapter for Csv {
     // Every file in `dir` is hashed by the store; none was hashed while written.
     Ok(Vec::new())
   }
-}
-
-/// A scratch folder under the workspace's `res/tmp`, removed when the value is dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

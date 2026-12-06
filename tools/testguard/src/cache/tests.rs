@@ -23,9 +23,9 @@ fn tree(files: &[(&str, &str)]) -> io::Result<(tempfile::TempDir, Vec<PathBuf>)>
   Ok((dir, names))
 }
 
-/// The digest of a tree, or a panic-free zero hash if it cannot be read.
+/// The digest of a tree.
 fn digest(dir: &Path, names: &[PathBuf]) -> blake3::Hash {
-  tree_digest(dir, names).unwrap_or_else(|_| blake3::hash(b"error"))
+  tree_digest(dir, names)
 }
 
 #[test]
@@ -62,6 +62,37 @@ fn a_changed_rust_file_leaves_the_tree_digest_alone() -> io::Result<()> {
   );
 
   Ok(())
+}
+
+#[test]
+fn the_dotenv_file_is_part_of_the_key_and_so_is_its_absence() -> io::Result<()> {
+  let (dir, names) = tree(&[("a.toml", "")])?;
+  let tree = digest(dir.path(), &names);
+
+  let without = with_dotenv(dir.path(), &tree);
+
+  std::fs::write(dir.path().join(".env"), "THE_DATA=/one")?;
+
+  let one = with_dotenv(dir.path(), &tree);
+
+  std::fs::write(dir.path().join(".env"), "THE_DATA=/two")?;
+
+  let two = with_dotenv(dir.path(), &tree);
+
+  assert_ne!(without, one);
+  assert_ne!(one, two);
+
+  Ok(())
+}
+
+#[test]
+fn only_a_run_of_ignored_tests_reads_data_outside_the_key() {
+  let arguments = |list: &[&str]| list.iter().map(|argument| (*argument).to_owned()).collect::<Vec<_>>();
+
+  assert!(reads_untracked_data(&arguments(&["--include-ignored"])));
+  assert!(reads_untracked_data(&arguments(&["--quiet", "--ignored"])));
+  assert!(!reads_untracked_data(&arguments(&["--quiet", "--test-threads=2"])));
+  assert!(!reads_untracked_data(&[]));
 }
 
 #[test]
@@ -216,6 +247,38 @@ fn a_changed_program_changes_the_programs_digest_whatever_the_thread_count() -> 
 
   assert_eq!(one_thread.install(|| programs_digest(&paths)).ok(), Some(after));
   assert!(programs_digest(&[dir.path().join("none")]).is_err());
+
+  Ok(())
+}
+
+#[test]
+fn the_tree_digest_is_the_same_at_one_thread_and_at_many() -> io::Result<()> {
+  let files: Vec<(String, String)> = (0..64)
+    .map(|index| (format!("data/file{index:02}.toml"), format!("value = {index}")))
+    .chain([("src/lib.rs".to_owned(), "fn a() {}".to_owned())])
+    .collect();
+  let listed: Vec<(&str, &str)> = files
+    .iter()
+    .map(|(name, text)| (name.as_str(), text.as_str()))
+    .collect();
+
+  let (dir, mut names) = tree(&listed)?;
+
+  // A name git lists whose file is gone must land in the same place in the order at any thread count.
+  names.push(PathBuf::from("z-gone.md"));
+
+  let pool = |threads: usize| {
+    rayon::ThreadPoolBuilder::new()
+      .num_threads(threads)
+      .build()
+      .map_err(io::Error::other)
+  };
+
+  let one = pool(1)?.install(|| tree_digest(dir.path(), &names));
+  let many = pool(8)?.install(|| tree_digest(dir.path(), &names));
+
+  assert_eq!(one, many);
+  assert_eq!(one, tree_digest(dir.path(), &names));
 
   Ok(())
 }

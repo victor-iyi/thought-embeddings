@@ -131,7 +131,7 @@ fn ingest(work: &Path) -> Result<Store, Box<dyn Error>> {
       unit.name,
       unit.sources[0].bytes,
       unit.sources[0].blake3.to_hex(),
-      unit.native.map(|key| key.to_hex()).unwrap_or_default(),
+      unit.native.map_or_default(|key| key.to_hex()),
       unit.summary
     );
   }
@@ -196,7 +196,7 @@ fn read(store: &Store) -> Result<(), Box<dyn Error>> {
 
     let said = format!(
       "{} -> {:.16}...: subjects {:?}, verified: {} ({}), capabilities {}",
-      dataset_pin(DATASET),
+      dataset_pin(&const { the::ir::DatasetId::from_static(DATASET) }),
       key.to_hex(),
       index.subjects,
       index.verified,

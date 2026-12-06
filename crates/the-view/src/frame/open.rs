@@ -1,20 +1,23 @@
-//! Opens a view's frame: checks and plans every selected recording, then opens its source.
+//! Opens a view's frame: checks and plans every selected recording, then opens its source, resampling those that
+//! need it.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::epochs::Epochs;
 use crate::error::ViewError;
-use crate::resample::Ratio;
+use crate::resample::{Ratio, lowpass_cutoff};
 use crate::signal::{Kept, Signal, kept};
 use crate::view::View;
 
+use super::pipeline::{Job, Resampler, resample};
 use super::{Frame, Source, UNSET};
 
 impl View {
   /// The frame that reads `epochs` as `signal` says, over the view's selected recordings.
   ///
   /// Resampling, when asked for, builds one artifact per recording the first time (on all cores) and maps it after.
+  /// One recording computes at a time; its publish overlaps the next recording's build.
   ///
   /// # Errors
   ///
@@ -26,6 +29,15 @@ impl View {
   ///
   /// See [`Frame`].
   pub fn frame(&self, epochs: &Epochs, signal: &Signal) -> Result<Frame, ViewError> {
+    self.frame_by(epochs, signal, resample)
+  }
+
+  /// [`View::frame`], with the recordings that need it resampled by `resample`.
+  ///
+  /// # Errors
+  ///
+  /// As [`View::frame`].
+  pub(super) fn frame_by(&self, epochs: &Epochs, signal: &Signal, resample: Resampler) -> Result<Frame, ViewError> {
     if epochs.dataset() != self.key() {
       return Err(ViewError::Request(format!(
         "the epochs were made over dataset index {}, not {}",
@@ -48,19 +60,39 @@ impl View {
       .recordings
       .iter()
       .filter(|entry| !entry.id.aggregate)
-      .map(|entry| entry.id.subject.clone())
+      .map(|entry| entry.id.subject.to_string())
       .collect::<BTreeSet<_>>()
       .into_iter()
       .collect();
 
     let (channels, rate_hz, plans) = plan(epochs, signal, &subjects)?;
 
-    // One recording at a time: a resampling build is parallel inside and holds one bounded batch, so building them
-    // side by side would multiply the memory by the cores. Opening a source that is not resampled costs nothing.
-    let sources = plans
+    // Opening a source that is not resampled costs nothing; the others are resampled one computing at a time, each
+    // publish overlapping the next build.
+    let jobs: Vec<Job> = plans
+      .iter()
+      .filter_map(|plan| {
+        plan.ratio.map(|ratio| Job {
+          position: plan.source.position,
+          stream: plan.source.stream,
+          ratio,
+          lowpass_hz: plan.lowpass_hz,
+        })
+      })
+      .collect();
+
+    let mut resampled = resample(self, &jobs)?.into_iter();
+
+    let sources: Vec<Source> = plans
       .into_iter()
-      .map(|plan| plan.open(self))
-      .collect::<Result<Vec<Source>, ViewError>>()?;
+      .map(|mut plan| {
+        if plan.ratio.is_some() {
+          plan.source.resampled = resampled.next();
+        }
+
+        plan.source
+      })
+      .collect();
 
     Ok(
       Frame::derive(
@@ -81,19 +113,10 @@ impl View {
 struct Plan {
   /// The source, without its resampled stream.
   source: Source,
-  /// The ratio from its rate to the frame's, when it differs.
+  /// The ratio from its rate to the frame's, when it differs or a low-pass filters it.
   ratio: Option<Ratio>,
-}
-
-impl Plan {
-  /// The source, its stream resampled when planned.
-  fn open(mut self, view: &View) -> Result<Source, ViewError> {
-    if let Some(ratio) = self.ratio {
-      self.source.resampled = Some(view.resampled(self.source.position, self.source.stream, ratio)?);
-    }
-
-    Ok(self.source)
-  }
+  /// The low-pass cutoff in Hz, when it filters more than the ratio needs.
+  lowpass_hz: Option<f64>,
 }
 
 /// The kept channels, the frame's rate and each selected recording's plan, checked against `signal`.
@@ -115,7 +138,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
   for (position, stream, recording) in epochs.opened() {
     let meta = &recording.streams()[*stream].meta;
     // Names, kinds and units: a channel of one name measured otherwise in another recording is another channel.
-    let these: Vec<String> = kept(meta.kind, &meta.montage)
+    let these: Vec<String> = kept(meta.kind, &meta.montage, signal.channels_of())
       .into_iter()
       .map(|(column, name)| {
         let channel = &meta.montage.channels[column];
@@ -126,7 +149,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
     match &names {
       None => {
         plain = Some(
-          kept(meta.kind, &meta.montage)
+          kept(meta.kind, &meta.montage, signal.channels_of())
             .into_iter()
             .map(|(_, name)| name.to_owned())
             .collect(),
@@ -142,12 +165,21 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
       Some(_) => {}
     }
 
-    let kept = Kept::new(meta.kind, &meta.montage, signal.reference_of()).map_err(|why| refuse(recording, why))?;
+    let kept = Kept::new(meta.kind, &meta.montage, signal).map_err(|why| refuse(recording, why))?;
 
-    let ratio = match signal.rate_hz() {
-      None => None,
-      Some(to) => {
-        Some(Ratio::between(meta.rate_hz, to).map_err(|why| refuse(recording, why))?).filter(|r| !r.is_identity())
+    // A low-pass is applied by the resampling filter, so a recording it filters is resampled even at its own rate.
+    let (ratio, lowpass_hz) = match (signal.rate_hz(), signal.lowpass_hz()) {
+      (None, None) => (None, None),
+      (to, lowpass) => {
+        let ratio = Ratio::between(meta.rate_hz, to.unwrap_or(meta.rate_hz)).map_err(|why| refuse(recording, why))?;
+        let lowpass = match lowpass {
+          None => None,
+          Some(hz) => lowpass_cutoff(ratio, meta.rate_hz, hz)
+            .map_err(|why| refuse(recording, why))?
+            .map(|_| hz),
+        };
+
+        ((!ratio.is_identity() || lowpass.is_some()).then_some(ratio), lowpass)
       }
     };
 
@@ -159,7 +191,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
       UNSET
     } else {
       subjects
-        .binary_search(&id.subject)
+        .binary_search_by(|subject| subject.as_str().cmp(&id.subject))
         .ok()
         .and_then(|at| u32::try_from(at).ok())
         .unwrap_or(UNSET)
@@ -176,6 +208,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
         subject,
       },
       ratio,
+      lowpass_hz,
     });
   }
 

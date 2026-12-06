@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use the::adapter::parity::{self, Digest, PatternDigest};
 use the::adapter::samples::{Precision, to_f32_le};
 use the::adapter::{Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Source, Unit};
-use the::ir::{DatasetCard, Event, EventKind, Level, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind};
+use the::ir::{
+  DatasetCard, DatasetId, Event, EventKind, Level, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
+};
 use the::store::{Artifact, Cancel, FileEntry, NpyWriter, Producer};
 
 use super::format::Reader;
@@ -112,12 +114,12 @@ fn unrecognised(path: &Path, reason: impl Into<String>) -> IngestError {
 }
 
 impl Adapter for Trials {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   fn card(&self) -> DatasetCard {
-    synthetic::card(DATASET, "Benchmark trials")
+    synthetic::card(const { the::ir::DatasetId::from_static(DATASET) }, "Benchmark trials")
   }
 
   fn expected(&self) -> &'static str {
@@ -179,10 +181,10 @@ impl Adapter for Trials {
     let unit = input.unit;
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: unit.subject.clone(),
+      dataset: const { the::ir::DatasetId::from_static(DATASET) },
+      subject: the::ir::SubjectId::new(unit.subject.clone()),
       session: None,
-      task: TASK.to_owned(),
+      task: the::ir::TaskId::new(TASK),
       run: None,
       aggregate: false,
     };
@@ -353,7 +355,7 @@ impl Digester {
   /// The digest of everything fed.
   pub(super) fn finish(self) -> Digest {
     let pattern = |hasher: blake3::Hasher, count| PatternDigest {
-      blake3: hasher.finalize().to_hex().to_string(),
+      blake3: the::store::Key::from(hasher.finalize()),
       count,
     };
 
@@ -434,6 +436,6 @@ mod tests {
   #[test]
   fn the_adapter_has_a_native_parse_with_a_parity_check() {
     assert!(Trials.native().and_then(Native::parity).is_some());
-    assert_eq!(Trials.card().id, Trials.id());
+    assert_eq!(&Trials.card().id, Trials.id());
   }
 }

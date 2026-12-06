@@ -112,7 +112,7 @@ fn parsing_a_file_by_path_uses_the_corpus_own_reader_and_names_what_it_cannot_re
   let value = corpus_value();
 
   for corpus in crate::CORPORA {
-    let dir = work.path().join(corpus.dataset);
+    let dir = work.path().join(corpus.dataset.as_str());
     fs::create_dir_all(&dir).unwrap();
 
     let source = synthetic::write_file_of(corpus, &dir, "resultsZAA_NR.mat", &value);
@@ -179,8 +179,10 @@ fn parsing_a_file_by_path_uses_the_corpus_own_reader_and_names_what_it_cannot_re
 #[test]
 fn the_parity_comparison_reports_both_sides_and_refuses_what_is_not_a_digest() {
   let parity = Native::parity(&ZUCO1).unwrap();
-  let ours = br#"{"a": {"blake3": "00", "count": 1}, "b": {"blake3": "11", "count": 2}}"#;
-  let theirs = br#"{"a": {"blake3": "00", "count": 1}, "b": {"blake3": "11", "count": 3}}"#;
+  let (zero, one) = ("0".repeat(64), "1".repeat(64));
+  let ours = format!(r#"{{"a": {{"blake3": "{zero}", "count": 1}}, "b": {{"blake3": "{one}", "count": 2}}}}"#);
+  let theirs = format!(r#"{{"a": {{"blake3": "{zero}", "count": 1}}, "b": {{"blake3": "{one}", "count": 3}}}}"#);
+  let (ours, theirs) = (ours.as_bytes(), theirs.as_bytes());
 
   let same = parity.compare(ours, ours).unwrap();
   let differs = parity.compare(ours, theirs).unwrap();
@@ -199,7 +201,7 @@ fn the_parity_comparison_reports_both_sides_and_refuses_what_is_not_a_digest() {
     "comparing two empty digests proves nothing, so it is no pass"
   );
 
-  for (a, b) in [(&b"not json"[..], &ours[..]), (&ours[..], &b"[1]"[..])] {
+  for (a, b) in [(&b"not json"[..], ours), (ours, &b"[1]"[..])] {
     assert!(matches!(parity.compare(a, b), Err(IngestError::Json { .. })));
   }
 }

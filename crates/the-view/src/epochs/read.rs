@@ -2,7 +2,7 @@
 //! a segment's samples as a slice of the mapped part, and a feature's value for each epoch.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 use the_ir::layout::event;
@@ -13,7 +13,7 @@ use super::spec::EpochReport;
 use super::tables::Tables;
 use super::{epoch, recording, segment};
 use crate::error::ViewError;
-use crate::lineage::ancestor;
+use crate::lineage::{ancestor, root};
 use crate::table::{at, code};
 
 /// One recording's epochs: its rows of the dataset's tables and the recording, open for its samples.
@@ -74,7 +74,7 @@ pub struct RecordingEpochs<'a> {
   /// What building them saw.
   report: &'a EpochReport,
   /// Where this recording's per-epoch word counts are kept once computed.
-  words: &'a Mutex<Option<Arc<[u32]>>>,
+  words: &'a OnceLock<Arc<[u32]>>,
 }
 
 impl<'a> RecordingEpochs<'a> {
@@ -266,7 +266,8 @@ impl<'a> RecordingEpochs<'a> {
   ///
   /// A sentence, word or fixation epoch carries its sentence's count. It is 0 for an epoch with no sentence above
   /// it (a trial). The counts come from one pass over the recording's events, made the first time and kept with the
-  /// epochs' tables; the pass is skipped when no epoch has a sentence.
+  /// epochs' tables; the pass is skipped when no epoch has a sentence. No lock is held during the pass, so it may be
+  /// called from inside parallel work: two threads asking at once may both count, and the first result is kept.
   ///
   /// # Errors
   ///
@@ -291,10 +292,10 @@ impl<'a> RecordingEpochs<'a> {
   /// # }
   /// ```
   pub fn word_counts(&self) -> Result<Arc<[u32]>, ViewError> {
-    // Held while computed: the pass runs once, and a thread asking meanwhile waits for its result.
-    let mut slot = self.words.lock().unwrap_or_else(PoisonError::into_inner);
-
-    if let Some(counts) = slot.as_ref() {
+    // No lock is held across the pass below: it runs on the pool, where a thread waiting on a lock could take a
+    // caller's task that asks for these counts and wait on itself. Two threads may both count; the first result set
+    // is the one kept.
+    if let Some(counts) = self.words.get() {
       return Ok(Arc::clone(counts));
     }
 
@@ -344,9 +345,7 @@ impl<'a> RecordingEpochs<'a> {
         .into()
     };
 
-    *slot = Some(Arc::clone(&counts));
-
-    Ok(counts)
+    Ok(Arc::clone(self.words.get_or_init(|| counts)))
   }
 
   /// The number of words of epoch `epoch`'s sentence; 0 for an epoch that does not exist or has no sentence above it.
@@ -358,6 +357,54 @@ impl<'a> RecordingEpochs<'a> {
   /// As [`word_counts`](Self::word_counts).
   pub fn word_count(&self, epoch: usize) -> Result<u32, ViewError> {
     Ok(self.word_counts()?.get(epoch).copied().unwrap_or(0))
+  }
+
+  /// Each epoch's presentation position in the recording: the ordinal of the outermost event at or above its group
+  /// event (its sentence, or its trial or block of trials), as the adapter wrote it; `None` where the group event is
+  /// missing or its ordinal does not fit.
+  ///
+  /// An ordinal counts siblings of one kind and parent in presentation order, so two subjects shown a stimulus at one
+  /// position of one task share this value. The positions are a new vector each call, computed on all cores.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::Ir`] if the recording's events do not read.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_view::{Epoch, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::reading(&store, "reading")?;
+  ///
+  /// // A fixation epoch takes its sentence's ordinal; the fixture writes none, so every sentence is at position 0.
+  /// let epochs = View::open(&store, "reading")?.epochs(&Epoch::new(EventKind::Fixation, "eeg"))?;
+  /// let recording = epochs.recording(0).ok_or("a recording")?;
+  /// let positions = recording.presentation()?;
+  ///
+  /// assert_eq!(positions.len(), recording.len());
+  /// assert!(positions.iter().all(|&position| position == Some(0)));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn presentation(&self) -> Result<Vec<Option<u32>>, ViewError> {
+    let events = self.recording.events()?;
+
+    Ok(
+      self
+        .epochs
+        .par_iter()
+        .map(|row| {
+          let found = root(events, row[epoch::GROUP])?;
+
+          u32::try_from(events[found][event::ORDINAL]).ok()
+        })
+        .collect(),
+    )
   }
 
   // A per-epoch value from THE-IR's features; computed values (band power) will join as a source of their own.

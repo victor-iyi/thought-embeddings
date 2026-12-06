@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use the_ingest::testing::CheckedDemo;
 use the_ingest::{Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Artifact, Cancel, FileEntry, Producer};
 
 /// The adapter every method but the digest is handed to.
@@ -18,7 +18,7 @@ pub(crate) struct Halting {
 }
 
 impl Adapter for Halting {
-  fn id(&self) -> &'static str {
+  fn id(&self) -> &'static DatasetId {
     CHECKED.id()
   }
 

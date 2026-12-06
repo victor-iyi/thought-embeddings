@@ -14,8 +14,11 @@
 //! - [`View::masks`]: per unit event (a word, a trial) whether it was fixated and has epochs, per epoch its NaN runs,
 //!   and the join between units and epochs;
 //! - [`View::splits`]: which units train, validate, test or calibrate in each fold of a protocol;
-//! - [`View::frame`]: a [`Frame`], the epochs read one way ([`Signal`]: kept channels, [`Reference`], rate), and with
+//! - [`View::frame`]: a [`Frame`], the epochs read one way ([`Signal`]: kept [`Channels`], [`Reference`], low-pass, rate, demeaning), and with
 //!   [`Frame::fold`] inside one fold of a split. Resampling, when asked for, is an artifact per recording.
+//!
+//! - [`View::prepare`]: all of the above for one fold in one call, the legs that need nothing of each other built side
+//!   by side, with [`Frame::folds`] for one frame in many folds of a split, each with its fit.
 //!
 //! Each is computed once per (spec, input artifact) on all cores, published to the store, and mapped on every later
 //! call. The type each call returns ([`Epochs`], [`Nan`], [`Masks`], [`Splits`]) lists the files of its artifact.
@@ -29,11 +32,19 @@
 //! - [`Frame::pack`]: chosen epochs gathered into a reusable [`Batch`], unpadded, every sample read and written once
 //!   (channels, rate, reference, fit, gaps to zero), with each epoch's subject, unit, stimulus, text and role.
 //!
-//! - [`Frame::band_power`]: every epoch's mean envelope per channel and frequency band ([`Bands`]), each span
-//!   band-passed whole and turned into its analytic signal, stored once per frame.
+//! - [`Frame::band_power`]: every epoch's mean envelope per channel and frequency band ([`Bands`]), each run of valid
+//!   rows band-passed whole (a long one in overlapping blocks) and turned into its analytic signal, stored once per
+//!   frame.
 //!
-//! **Status:** built in phase 2. Its gate passed: the views ran on both real ZuCo corpora, and the scores built on
-//! them match the Python reference.
+//! A frame also answers, from the tables it already holds, what a model reading whole units needs:
+//!
+//! - [`Frame::unit_members`]: the [`UnitMembers`] of a fold, each unit's epochs in word order ([`Frame::word_index`],
+//!   [`Frame::ordinal`]), with [`Frame::unit_words`] and [`Frame::task`];
+//! - [`Frame::positions`]: where the kept channels sit ([`Positions`]), and [`Frame::good_channels`] per recording;
+//! - [`Frame::reads`]: every store artifact a batch's bytes come from ([`Read`]).
+//!
+//! Its tests run every view on a synthetic reading dataset (words, fixations, gaze) and on a synthetic cued-trials
+//! dataset (class labels, no gaze, 1 kHz).
 //!
 //! # Examples
 //!
@@ -70,6 +81,7 @@ mod lineage;
 mod masks;
 mod nan_runs;
 mod pack;
+mod prefetch;
 mod produce;
 mod resample;
 mod signal;
@@ -80,13 +92,19 @@ pub mod testing;
 mod transform;
 mod view;
 
-pub use band::{BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, Band, BandPower, BandReport, Bands, Measure};
+pub use band::{
+  BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, Band, BandPower, BandReport, Bands, MAX_BAND_ROWS,
+  MAX_FRAMES, MAX_NFFT, MIN_NFFT, Measure, Spectrogram, band_power, spectrogram,
+};
+pub use batch::ahead::{Ahead, Next, Place, RING, Reservation, Ring};
 pub use epochs::{
   Containment, EPOCHS, EPOCHS_VERSION, Epoch, EpochReport, Epochs, OUTSIDE, Policy, RECORDINGS, REPORT,
-  RecordingEpochs, SEGMENTS, Window, epoch, recording, segment,
+  RecordingEpochs, SEGMENTS, WORD_EPOCHS_VERSION, Window, epoch, recording, segment,
 };
 pub use error::ViewError;
-pub use frame::{FRAME_VERSION, Frame, UNSET};
+pub use frame::{
+  AnchorFacts, FRAME_VERSION, FoldFrame, Frame, Positions, Read, ReadRole, UNSET, UnitMembers, WordReading,
+};
 pub use masks::{
   MASKS_VERSION, MaskReport, Masks, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run,
   unit,
@@ -94,24 +112,15 @@ pub use masks::{
 pub use nan_runs::{NAN_RECORDING_VERSION, NAN_VERSION, Nan, NanReport, RUNS, part_run, recording_run};
 pub use pack::{Batch, NO_ROLE};
 pub use resample::{RESAMPLED_SAMPLES, RESAMPLED_SPANS, RESAMPLED_VERSION, resampled_span};
-pub use signal::{Reference, Signal};
+pub use signal::{Channels, Reference, Signal};
 pub use splits::{
-  CHOSEN, CHOSEN_OFFSETS, CLASSES, FOLDS, Fold, MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS, Members, NAMES, NEAR,
-  NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION, SPLITS_VERSION, STIMULI,
-  Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
+  CHOSEN, CHOSEN_OFFSETS, CLASSES, FOLDS, Fold, GROUP_JOIN, GROUP_OFFSETS, GROUPS, MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS,
+  Members, NAMES, NEAR, NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION,
+  SPLITS_VERSION, STIMULI, STIMULI_FOLD, Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, VALIDATING, unit_column,
+  unit_row,
 };
-use the_store::CrateStatus;
 pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
-  Per, Transform,
+  POOLED_ALIGNMENT_VERSION, Per, Transform, Z_CLAMP, symmetric_eigen,
 };
-pub use view::View;
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-view",
-  phase: 2,
-  built: true,
-  summary: "Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed \
-    batches",
-};
+pub use view::{Prepared, View};

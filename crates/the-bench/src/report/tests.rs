@@ -276,7 +276,7 @@ fn the_baseline_is_the_newest_report_of_the_same_suite_machine_and_profile() -> 
   other_suite.save(&store)?;
 
   let mut debug_build = report("store", 4, vec![measurement("a/b", 900.0, 1.0)]);
-  debug_build.machine.profile = "debug".to_owned();
+  debug_build.machine.profile = crate::machine::Profile::Debug;
   debug_build.save(&store)?;
 
   let mut other_machine = report("store", 5, vec![measurement("a/b", 50.0, 1.0)]);
@@ -299,11 +299,62 @@ fn the_baseline_is_the_newest_report_of_the_same_suite_machine_and_profile() -> 
 }
 
 #[test]
+fn a_filtered_report_is_no_baseline_for_a_run_of_other_benchmarks_but_is_for_the_same_filter() -> TestResult {
+  let (_root, store) = crate::testing::store()?;
+  let here = machine();
+
+  let mut full = report(
+    "store",
+    1,
+    vec![
+      measurement("blake3/a", 100.0, 1.0),
+      measurement("publish/b", 100.0, 1.0),
+    ],
+  );
+  let full_key = full.save(&store)?.key;
+
+  // A later run kept only the blake3 rows, and was saved.
+  let mut filtered = report("store", 2, vec![measurement("blake3/a", 100.0, 1.0)]);
+  filtered.options.filters = vec!["blake3".to_owned()];
+  let filtered_key = filtered.save(&store)?.key;
+
+  // A full run passes the newer partial report over and reaches the full one behind it.
+  assert!(matches!(baseline(&store, &here, "store")?, Baseline::Found { key, .. } if key == full_key));
+
+  // So does a run of another filter; the same filter is compared with the partial report.
+  let other = vec!["publish".to_owned()];
+  let same = vec!["blake3".to_owned()];
+
+  assert!(matches!(baseline_for(&store, &here, "store", &other)?, Baseline::Found { key, .. } if key == full_key));
+  assert!(matches!(baseline_for(&store, &here, "store", &same)?, Baseline::Found { key, .. } if key == filtered_key));
+
+  Ok(())
+}
+
+#[test]
+fn a_suite_with_only_filtered_reports_says_so_instead_of_claiming_there_is_none() -> TestResult {
+  let (_root, store) = crate::testing::store()?;
+
+  let mut filtered = report("store", 1, vec![measurement("blake3/a", 100.0, 1.0)]);
+  filtered.options.filters = vec!["blake3".to_owned()];
+  filtered.save(&store)?;
+
+  assert_eq!(
+    baseline(&store, &machine(), "store")?,
+    Baseline::Missing {
+      why: "the earlier store reports ran only some benchmarks, not these".to_owned()
+    }
+  );
+
+  Ok(())
+}
+
+#[test]
 fn a_report_from_another_machine_or_profile_is_not_compared_and_the_reason_is_given() -> TestResult {
   let (_root, store) = crate::testing::store()?;
 
   let mut debug_build = report("store", 1, vec![measurement("a/b", 900.0, 1.0)]);
-  debug_build.machine.profile = "debug".to_owned();
+  debug_build.machine.profile = crate::machine::Profile::Debug;
   debug_build.save(&store)?;
 
   let mut other_machine = report("store", 2, vec![measurement("a/b", 50.0, 1.0)]);
@@ -437,4 +488,92 @@ fn a_difference_keeps_its_sign_and_never_wraps() {
   assert_eq!(difference(7, 7), 0);
   assert_eq!(difference(u64::MAX, 0), i64::MAX);
   assert_eq!(difference(0, u64::MAX), -i64::MAX);
+}
+
+/// A measurement of `a/b` that counted `count` operations of `what`, give or take `range`.
+fn counting(what: &str, count: u64, range: u64) -> Measurement {
+  Measurement {
+    ops: Some(crate::measure::Ops {
+      what: what.to_owned(),
+      count,
+      range,
+    }),
+    ..measurement("a/b", 100.0, 0.0)
+  }
+}
+
+#[test]
+fn a_change_in_ops_is_reported_beyond_the_ranges_and_only_for_the_same_unit() {
+  let change = |before: Measurement, now: Measurement| compared(before, now).map(|delta| delta.ops);
+
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 69, 0)),
+    Some(Some(3))
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 60, 0)),
+    Some(Some(-6))
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 66, 0)),
+    Some(Some(0))
+  );
+
+  // Within the two ranges added up (2 + 1) a change is no change; beyond them it is.
+  assert_eq!(
+    change(counting("tier calls", 10, 2), counting("tier calls", 13, 1)),
+    Some(Some(0))
+  );
+  assert_eq!(
+    change(counting("tier calls", 10, 2), counting("tier calls", 14, 1)),
+    Some(Some(4))
+  );
+
+  // Another unit, or no count on one side, says nothing.
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("requests", 66, 0)),
+    Some(None)
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), measurement("a/b", 100.0, 0.0)),
+    Some(None)
+  );
+  assert_eq!(
+    change(measurement("a/b", 100.0, 0.0), counting("tier calls", 66, 0)),
+    Some(None)
+  );
+}
+
+#[test]
+fn a_report_without_ops_serialises_as_before_and_an_old_report_loads() -> TestResult {
+  let plain = report("store", 1, vec![measurement("a/b", 100.0, 1.0)]);
+  let json = serde_json::to_string(&plain.measurements[0])?;
+
+  assert_eq!(
+    json,
+    concat!(
+      r#"{"name":"a/b","time":{"samples":20,"min_ns":99.0,"median_ns":100.0,"mean_ns":100.0,"mad_ns":1.0},"#,
+      r#""iterations":4,"throughput":{"bytes":1048576},"#,
+      r#""heap":{"peak_bytes":4096,"allocations":3,"allocated_bytes":8192},"#,
+      r#""heap_range":{"peak_bytes":0,"allocations":0,"allocated_bytes":0},"process":null}"#
+    )
+  );
+
+  // An old report has no `ops` key at all, and loads with none.
+  let loaded: Measurement = serde_json::from_str(&json)?;
+
+  assert_eq!(loaded, plain.measurements[0]);
+
+  // A delta with no count says nothing of one either.
+  let delta = compared(measurement("a/b", 100.0, 0.0), measurement("a/b", 100.0, 0.0)).ok_or("compared")?;
+
+  assert!(!serde_json::to_string(&delta)?.contains("ops"));
+
+  // And one that counts writes the key.
+  assert!(
+    serde_json::to_string(&counting("tier calls", 3, 0))?
+      .contains(r#""ops":{"what":"tier calls","count":3,"range":0}"#)
+  );
+
+  Ok(())
 }

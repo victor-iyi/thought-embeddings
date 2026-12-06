@@ -22,13 +22,13 @@
 //!
 //! ```
 //! use the_ir::{
-//!   Channel, ChannelKind, Event, EventKind, Frame, Level, Montage, PositionsProvenance, Provenance, Recording,
-//!   RecordingId, RecordingWriter, SignalForm, StreamKind, Unit,
+//!   Channel, ChannelKind, DatasetId, Event, EventKind, Frame, Level, Montage, PositionsProvenance, Provenance,
+//!   Recording, RecordingId, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let dir = tempfile::tempdir()?;
-//! let id = RecordingId::new("demo", "S01", "reading");
+//! let id = RecordingId::new(DatasetId::from_static("demo"), SubjectId::new("S01"), TaskId::new("reading"));
 //! let provenance = Provenance::new("the_data::demo", 1, "S01.mat");
 //! let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;
 //!
@@ -54,9 +54,9 @@
 //! ```
 
 mod card;
-mod coded;
 mod dataset;
 mod error;
+mod ids;
 mod json;
 pub mod layout;
 pub mod montage;
@@ -68,10 +68,11 @@ mod text;
 
 pub use card::{Access, DatasetCard, Modality, Paradigm};
 pub use dataset::{
-  Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, RecordingScan, Requirement, StreamSummary,
+  AnyOf, Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, RecordingScan, Requirement, StreamSummary,
   dataset_pin,
 };
 pub use error::IrError;
+pub use ids::{DATASET_PIN, DatasetId, StreamName, SubjectId, TaskId};
 pub use layout::{EventKind, IR_VERSION, Role, SignalForm, StreamKind, Timing};
 pub use montage::{Channel, ChannelKind, ChannelStatus, Frame, Montage, PositionsProvenance, Unit};
 pub use recording::{
@@ -79,13 +80,3 @@ pub use recording::{
   RecordingWriter, SpanId, SpanWriter, Stream, StreamId, StreamMeta,
 };
 pub use text::{ContentId, Level, TextTable, normalize};
-
-use the_store::CrateStatus;
-
-/// This crate's status: its phase, whether that phase's gate has passed, and a one-line summary.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-ir",
-  phase: 1,
-  built: true,
-  summary: "Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities",
-};

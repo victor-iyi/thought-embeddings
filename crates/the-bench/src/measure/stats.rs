@@ -55,7 +55,7 @@ impl Stats {
 }
 
 /// The middle of sorted values (the mean of the two middle ones for an even count); 0 for none.
-fn median(sorted: &[f64]) -> f64 {
+pub(crate) fn median(sorted: &[f64]) -> f64 {
   let middle = sorted.len() / 2;
 
   match sorted.len() {

@@ -221,6 +221,8 @@ pub(super) struct Fields {
   pub(super) unnamed: BTreeMap<String, u64>,
   /// Measure values with more than one element (not a scalar), left NaN.
   pub(super) non_scalar: u64,
+  /// Word struct arrays that claim elements but have no fields: no word events.
+  pub(super) fieldless_words: u64,
 }
 
 // Polled this often while scanning the fields index.
@@ -254,7 +256,11 @@ pub(super) fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Res
     omitted: vec![0; OMITTED.len()],
     unnamed: BTreeMap::new(),
     non_scalar: 0,
+    fieldless_words: 0,
   };
+
+  // Counted by path id while scanning, so no pattern is copied per value; named once at the end.
+  let mut unnamed = vec![0_u64; roles.len()];
 
   let nodes = l2.nodes();
 
@@ -274,7 +280,7 @@ pub(super) fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Res
     if let Role::Omitted(group) = role {
       match fields.omitted.get_mut(group) {
         Some(count) => *count += 1,
-        None => *fields.unnamed.entry(l2.patterns()[path].clone()).or_default() += 1,
+        None => unnamed[path] += 1,
       }
 
       continue;
@@ -289,7 +295,16 @@ pub(super) fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Res
     match role {
       Role::SentenceText => sentence.text = stimulus(l2.text(row, *kinds)?),
       Role::Words if kinds[layout::kind::CLASS] == ArrayClass::Struct.code() => {
-        let words = word_count(l2, index, row)?;
+        let Some(words) = word_count(l2, index, row)? else {
+          // No field values means no word to read, whatever the dims claim: nothing is allocated for them.
+          if l2.dims_of(row)?.iter().all(|&d| d > 0) && row[node::NDIMS] > 0 {
+            fields.fieldless_words += 1;
+          }
+
+          sentence.word_struct = true;
+
+          continue;
+        };
 
         sentence.words = vec![
           Word {
@@ -322,19 +337,39 @@ pub(super) fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Res
     }
   }
 
+  fields.unnamed = l2
+    .patterns()
+    .iter()
+    .zip(unnamed)
+    .filter(|&(_, count)| count > 0)
+    .map(|(pattern, count)| (pattern.clone(), count))
+    .collect();
+
   Ok(fields)
 }
 
 // The dims column is data read from disk: a damaged one must be refused, not multiplied into an allocation. A struct
 // array with fields stores at least one value per element, each a row after its own, so the rows left bound its
-// elements. A struct without fields has no rows to count by; its dims are taken as they are.
-/// The elements of the word struct array at fields-index row `index` (`row`): the product of its dims.
+// elements. A struct without fields has no rows to bound its dims by, so it has no words: nothing can be read from
+// it, and its claimed size is never allocated.
+/// The elements of the word struct array at fields-index row `index` (`row`): the product of its dims; `None` for a
+/// struct without fields.
 ///
 /// # Errors
 ///
 /// [`IngestError::Layout`] if the dims overflow, or the struct has field values and claims more elements than the
 /// fields index has rows after it.
-fn word_count(l2: &L2File, index: usize, row: &[u32; node::WIDTH]) -> Result<usize, IngestError> {
+fn word_count(l2: &L2File, index: usize, row: &[u32; node::WIDTH]) -> Result<Option<usize>, IngestError> {
+  let nodes = l2.nodes();
+
+  let has_values = nodes
+    .get(index + 1)
+    .is_some_and(|next| next[node::PARENT] as usize == index);
+
+  if !has_values {
+    return Ok(None);
+  }
+
   let dims = l2.dims_of(row)?;
 
   let words = dims
@@ -342,20 +377,15 @@ fn word_count(l2: &L2File, index: usize, row: &[u32; node::WIDTH]) -> Result<usi
     .try_fold(1_usize, |n, &d| n.checked_mul(d as usize))
     .ok_or_else(|| l2.layout(format!("word struct dims {dims:?} of row {index} overflow")))?;
 
-  let nodes = l2.nodes();
   let left = nodes.len().saturating_sub(index + 1);
 
-  let has_values = nodes
-    .get(index + 1)
-    .is_some_and(|next| next[node::PARENT] as usize == index);
-
-  if has_values && words > left {
+  if words > left {
     return Err(l2.layout(format!(
       "the word struct at row {index} claims {words} elements, but only {left} rows follow it"
     )));
   }
 
-  Ok(words)
+  Ok(Some(words))
 }
 
 // Decided once, where the text is read: the omission counts and the events then take the answer as it is, and the IR

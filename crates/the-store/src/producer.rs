@@ -1,8 +1,9 @@
 //! The identity of the code that produced an artifact.
 //!
 //! A [`Producer`] is part of every [`Recipe`](crate::Recipe), so its name, version and dependency closure are part
-//! of every key: bumping the version, or upgrading a package the producing crate links, re-keys its artifacts and no
-//! others. The closures are computed from `Cargo.lock` at build time, by the crate's build script.
+//! of every key: bumping the version, or upgrading a package the producing crate compiles, re-keys its artifacts and
+//! no others. The closures are read from the workspace's `closures.lock` at build time, by the crate's build script,
+//! which stops when that file is stale.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,12 +15,15 @@ include!(concat!(env!("OUT_DIR"), "/closures.rs"));
 /// `"no-lockfile"` if the crate was built outside a workspace with a lock (the build warns).
 pub const LOCK_HASH: &str = env!("THE_LOCK_HASH");
 
-/// The dependency-closure hash of a workspace package, or `None` if `Cargo.lock` has no such path package.
+/// The dependency-closure hash of a workspace package, or `None` if `closures.lock` has no such package.
 ///
 /// `package` is a workspace package name, exactly as in its `Cargo.toml` (`the-ingest`, say). The closure covers
-/// the name, version, source and checksum of every package reachable from it in the lock, so it changes only when
-/// something that package can link changes. A `const fn`, so [`producer!`](crate::producer!) resolves it at compile
-/// time.
+/// what that package alone compiles, with its default features, through normal and build dependencies on every
+/// target: the name, version, source and checksum of each registry package, and the name of each workspace package
+/// but a proc-macro (whose expansion is the consumer's own source).
+/// So it changes only when something that package compiles changes; a feature another crate turns on, a test-only
+/// dependency or a workspace version bump leaves it alone. A `const fn`, so [`producer!`](crate::producer!) resolves
+/// it at compile time.
 ///
 /// # Examples
 ///
@@ -70,7 +74,7 @@ const fn same_bytes(a: &str, b: &str) -> bool {
 ///
 /// `producer!("the-ingest/l2", 1)` expands to a [`Producer`] whose closure is the closure of the crate the macro is
 /// written in (its `CARGO_PKG_NAME`), so a dependency upgrade elsewhere in the workspace leaves its keys alone. A
-/// crate that is not a path package of the workspace lock fails to compile.
+/// crate that has no closure in `closures.lock` fails to compile.
 ///
 /// # Examples
 ///
@@ -87,7 +91,7 @@ macro_rules! producer {
   ($name:expr, $version:expr $(,)?) => {{
     const CLOSURE: &str = match $crate::closure(env!("CARGO_PKG_NAME")) {
       Some(closure) => closure,
-      None => panic!("this crate is not a path package in the thought-embeddings Cargo.lock"),
+      None => panic!("this crate has no closure in the thought-embeddings closures.lock"),
     };
     $crate::Producer::with_closure($name, $version.to_string(), CLOSURE)
   }};
@@ -98,8 +102,9 @@ macro_rules! producer {
 /// Make one with [`producer!`](crate::producer!) inside the workspace; [`Producer::built_in`] and
 /// [`Producer::with_closure`] serve tools and tests.
 ///
-/// A producer's closure hashes package versions, not source code. So when a producer's own code changes what it
-/// writes for the same inputs, bump its version: that is what re-keys its artifacts.
+/// A producer's closure hashes package versions, not source code, and not the workspace's own version. So when a
+/// producer's own code changes what it writes for the same inputs, bump its version: that is what re-keys its
+/// artifacts.
 ///
 /// # Examples
 ///
@@ -120,7 +125,8 @@ pub struct Producer {
   pub name: String,
   /// The producer's own version. Bump it when the producer's output changes for the same inputs.
   pub version: String,
-  /// Fingerprint of the locked dependency set the producer was compiled against.
+  /// Fingerprint of what the producer was compiled against: its crate's closure, the whole lock, or a named stand-in
+  /// (see [`Producer::with_closure`]).
   pub closure: String,
 }
 
@@ -142,10 +148,13 @@ impl Producer {
     Self::with_closure(name, version, LOCK_HASH)
   }
 
-  /// A producer with an explicit closure fingerprint.
+  /// A producer with an explicit closure fingerprint: the named way to key by something other than a crate's closure.
   ///
-  /// `closure` is any stable fingerprint of the code's dependencies. It is part of the key, like the name and the
-  /// version.
+  /// `closure` is part of the key, like the name and the version. Two uses stand beside
+  /// [`producer!`](crate::producer!): a numerics epoch, bumped by hand, for expensive outputs that are not
+  /// bit-reproducible (a patch release among the many packages a tensor library compiles would otherwise discard them
+  /// all), and a fixed name such as `sha256-verified` for bytes checked against a published checksum before they are
+  /// stored, which no upgrade can change.
   ///
   /// # Examples
   ///
@@ -197,10 +206,7 @@ mod tests {
   fn every_closure_in_the_table_is_a_hex_hash_and_the_table_is_sorted() {
     assert_ne!(CLOSURES.len(), 0);
 
-    assert!(
-      CLOSURES.windows(2).all(|pair| pair[0].0 < pair[1].0),
-      "sorted and unique"
-    );
+    assert!(CLOSURES.is_sorted_by(|a, b| a.0 < b.0), "sorted and unique");
 
     for (name, closure) in CLOSURES {
       assert_eq!(closure.len(), 64, "{name}");

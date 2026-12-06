@@ -110,8 +110,9 @@ impl Verbosity {
   }
 }
 
-/// Whether console output carries ANSI colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Whether console output carries ANSI colour; its names are the ones `--color` takes (`auto`, `always`, `never`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, the_store::Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum Color {
   /// Colour when the stream is a terminal and `NO_COLOR` is unset or empty.
   #[default]

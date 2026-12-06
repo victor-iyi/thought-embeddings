@@ -1,274 +1,167 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 338" width="960" height="338" role="img" aria-labelledby="protocols-title protocols-desc">
-  <title id="protocols-title">The four split protocols, each on its fold that holds S4 out</title>
-  <desc id="protocols-desc">Four grids, one per protocol, each showing that protocol's fold with subject S4 held out, on the synthetic readers dataset at seed 0. A row is a subject, S1 to S6. A column is a sentence: four in task read (stimuli 0 to 3) and four in task listen (stimuli 2 to 5). A cell's colour is the role of that unit. loso: all eight units of S4 are test, S1 and S6 validate, and S2, S3 and S5 train. loso_stimulus with percent 50: stimuli 0, 1 and 3 are held out, 3 of S4's 6; S4's units of those stimuli are test and its other units are excluded; every other subject's units of those stimuli are excluded, and the rest validate (S1, S6) or train. transfer_task, which has two folds with S4 held out, drawn on the one that trains on task read: all eight units of S4 are test; the other subjects' read units validate (S1, S2) or train, and their listen units are excluded. enrollment with percent 50: S4's units of stimuli 2, 3 and 4, 3 of its 6, calibrate and its units of stimuli 0, 1 and 5 are test; S1 and S6 validate and S2, S3 and S5 train.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-labelledby="view-protocols-title view-protocols-desc">
+  <title id="view-protocols-title">A split gives every unit a role in each fold, and each fold holds one subject out</title>
+  <desc id="view-protocols-desc">Two grids of six subjects by eight sentence units from the synthetic readers dataset, each cell coloured by its role: train green, validation blue, test red, excluded grey. Left, loso: in a twelve-second loop the held-out subject's row turns red, one fold every two seconds, while two other subjects validate; the still frame shows fold S4. Right, loso_stimulus in fold S4: S4 is tested only on the three held-out stimuli, and every other subject's units of those stimuli are excluded.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .head { fill: #8c959f; }
-    .tick { fill: #59636e; font-size: 10px; }
-    .amber { fill: #9a6700; }
-    .rule { stroke: #d1d9e0; fill: none; }
-    .train { fill: #eaeef2; stroke: #d1d9e0; }
-    .val { fill: #dafbe1; stroke: #1a7f37; stroke-opacity: 0.7; }
-    .test { fill: #54aeff; stroke: #0969da; }
-    .cal { fill: #fff8c5; stroke: #9a6700; }
-    .out { fill: none; stroke: #8c959f; stroke-dasharray: 2 2; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+    .bold { font-weight: 600; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .on-accent { fill: #ffffff; }
+    .out { fill: #eaeef2; stroke: #afb8c1; stroke-dasharray: 3 2; }
+    .on-fold { opacity: 0; }
+    .still { opacity: 1; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
-      .wire { stroke: #656c76; }
-      .head { fill: #656c76; }
-      .tick { fill: #9198a1; }
-      .amber { fill: #d29922; }
-      .rule { stroke: #3d444d; }
-      .train { fill: #262c36; stroke: #3d444d; }
-      .val { fill: #12261e; stroke: #3fb950; }
-      .test { fill: #1f6feb; stroke: #4493f8; }
-      .cal { fill: #272115; stroke: #d29922; }
-      .out { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .faint-line { stroke: #3d444d; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .on-accent { fill: #0d1117; }
+      .out { fill: #262c36; stroke: #656c76; }
+    }
+
+    /* One loop of 12 s: the six loso folds, 2 s each, S1 first. The grid and the held-out tag change in the same
+       0.24 s at the start of each fold. The still frame shows fold S4, the fold the right grid draws. */
+    .on-fold { animation: slot 12s linear infinite; }
+    .f1 { animation-delay: 0s; } .f2 { animation-delay: -10s; } .f3 { animation-delay: -8s; }
+    .f4 { animation-delay: -6s; } .f5 { animation-delay: -4s; } .f6 { animation-delay: -2s; }
+    @keyframes slot { 0% { opacity: 0; } 2%, 16.67% { opacity: 1; } 18.67%, 100% { opacity: 0; } }
+    .walk { animation: walk 12s ease-in-out infinite; }
+    @keyframes walk {
+      0% { transform: translateY(44px); } 2%, 16.67% { transform: translateY(-66px); }
+      18.67%, 33.33% { transform: translateY(-44px); } 35.33%, 50% { transform: translateY(-22px); }
+      52%, 66.67% { transform: translateY(0); } 68.67%, 83.33% { transform: translateY(22px); }
+      85.33%, 100% { transform: translateY(44px); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
   <defs>
-    <marker id="protocols-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
-    </marker>
-
-    <!-- One unit; the four units of one task; the eight units of one subject. -->
-    <rect id="protocols-unit" x="0.5" y="0.5" width="19" height="19" rx="4"/>
-    <g id="protocols-task">
-      <use href="#protocols-unit"/>
-      <use href="#protocols-unit" x="22"/>
-      <use href="#protocols-unit" x="44"/>
-      <use href="#protocols-unit" x="66"/>
-    </g>
-    <g id="protocols-subject">
-      <use href="#protocols-task"/>
-      <use href="#protocols-task" x="94"/>
-    </g>
-
-    <!-- One subject's units of stimuli 0, 1 and 3, and its units of stimuli 2, 4 and 5. -->
-    <g id="protocols-held">
-      <use href="#protocols-unit"/>
-      <use href="#protocols-unit" x="22"/>
-      <use href="#protocols-unit" x="66"/>
-      <use href="#protocols-unit" x="116"/>
-    </g>
-    <g id="protocols-kept">
-      <use href="#protocols-unit" x="44"/>
-      <use href="#protocols-unit" x="94"/>
-      <use href="#protocols-unit" x="138"/>
-      <use href="#protocols-unit" x="160"/>
-    </g>
-
-    <!-- The column headers every grid shares: a rule under each task name. -->
-    <path id="protocols-rules" class="rule" d="M0.5 128.5 H85.5 M94.5 128.5 H179.5"/>
+    <pattern id="view-protocols-train" x="110" y="136" width="22" height="22" patternUnits="userSpaceOnUse">
+      <rect class="eval-tint" x="0.5" y="0.5" width="18" height="18" rx="4"/>
+    </pattern>
+    <pattern id="view-protocols-val" x="110" y="136" width="22" height="22" patternUnits="userSpaceOnUse">
+      <rect class="data-tint" x="0.5" y="0.5" width="18" height="18" rx="4"/>
+    </pattern>
+    <pattern id="view-protocols-test" x="110" y="136" width="22" height="22" patternUnits="userSpaceOnUse">
+      <rect class="alert-tint" x="0.5" y="0.5" width="18" height="18" rx="4"/>
+    </pattern>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="337" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="329" rx="14"/>
+  <text class="cap sans" x="30" y="32">SPLITS: EVERY FOLD HOLDS ONE SUBJECT OUT</text>
+  <g class="sans small">
+    <rect class="eval-tint" x="30" y="47" width="14" height="14" rx="3.5"/><text class="ink" x="51" y="58">train</text>
+    <rect class="data-tint" x="110" y="47" width="14" height="14" rx="3.5"/><text class="ink" x="131" y="58">validation</text>
+    <rect class="alert-tint" x="220" y="47" width="14" height="14" rx="3.5"/><text class="ink" x="241" y="58">test</text>
+    <rect class="out" x="290" y="47" width="14" height="14" rx="3.5"/><text class="ink" x="311" y="58">excluded</text>
+  </g>
 
-  <!-- The one legend, as wide as the four grids: what a cell's colour means. Test is the one solid cell, and
-       calibration also carries a dot, so neither rests on hue alone. -->
+  <!-- loso: every cell trains; the overlays show each fold's test and validation rows in turn -->
+  <rect class="card" x="20" y="76" width="430" height="212" rx="12"/>
+  <text class="ink mono name" x="40" y="100">loso<tspan class="sub sans small" dx="8">each subject in turn</tspan></text>
+  <g class="sub mono small" text-anchor="middle"><text x="152" y="124">read</text><text x="262" y="124">listen</text></g>
+  <line class="faint-line" x1="110" y1="130" x2="194" y2="130"/><line class="faint-line" x1="220" y1="130" x2="304" y2="130"/>
+  <g class="sub sans small" text-anchor="end">
+    <text x="96" y="149">S1</text>
+    <text x="96" y="171">S2</text>
+    <text x="96" y="193">S3</text>
+    <text x="96" y="215">S4</text>
+    <text x="96" y="237">S5</text>
+    <text x="96" y="259">S6</text>
+  </g>
+  <rect x="110" y="136" width="88" height="132" fill="url(#view-protocols-train)"/><rect x="220" y="136" width="88" height="132" fill="url(#view-protocols-train)"/>
+  <g class="on-fold f1"><rect x="110" y="136" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="136" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="158" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="158" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="on-fold f2"><rect x="110" y="158" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="158" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="224" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="224" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="202" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="on-fold f3"><rect x="110" y="180" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="180" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="158" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="158" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="202" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="on-fold f4 still"><rect x="110" y="202" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="202" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="246" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="246" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="136" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="136" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="on-fold f5"><rect x="110" y="224" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="224" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="246" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="246" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="180" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="180" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="on-fold f6"><rect x="110" y="246" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="220" y="246" width="88" height="22" fill="url(#view-protocols-test)"/><rect x="110" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="202" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="110" y="224" width="88" height="22" fill="url(#view-protocols-val)"/><rect x="220" y="224" width="88" height="22" fill="url(#view-protocols-val)"/></g>
+  <g class="walk"><path class="alert-fill" d="M318 212 l8 -6 v12 Z"/><rect class="alert-fill" x="326" y="203" width="62" height="18" rx="9"/><text class="on-accent sans tag" x="357" y="215.5" text-anchor="middle">held out</text></g>
+
+  <!-- loso_stimulus, fold S4: tested only on the held-out stimuli -->
+  <rect class="card" x="470" y="76" width="470" height="212" rx="12"/>
+  <text class="ink mono name" x="490" y="100">loso_stimulus<tspan class="sub sans small" dx="8">fold S4, tested on held-out stimuli only</tspan></text>
+  <g class="sub mono small" text-anchor="middle"><text x="602" y="124">read</text><text x="712" y="124">listen</text></g>
+  <line class="faint-line" x1="560" y1="130" x2="644" y2="130"/><line class="faint-line" x1="670" y1="130" x2="754" y2="130"/>
   <g>
-    <rect class="train" x="92.5" y="22.5" width="13" height="13" rx="3"/>
-    <rect class="val" x="208.5" y="22.5" width="13" height="13" rx="3"/>
-    <rect class="test" x="444.5" y="22.5" width="13" height="13" rx="3"/>
-    <rect class="cal" x="607.5" y="22.5" width="13" height="13" rx="3"/>
-    <circle class="amber" cx="614" cy="29" r="1.75"/>
-    <rect class="out" x="825.5" y="22.5" width="13" height="13" rx="3"/>
+    <rect class="out" x="560.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="582.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="604.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="626.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="670.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="692.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="714.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="736.5" y="136.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="560.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="582.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="604.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="626.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="670.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="692.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="714.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="736.5" y="158.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="560.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="582.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="604.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="626.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="670.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="692.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="714.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="736.5" y="180.5" width="18" height="18" rx="4"/>
+    <rect class="alert-tint" x="560.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="alert-tint" x="582.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="604.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="alert-tint" x="626.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="670.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="alert-tint" x="692.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="714.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="736.5" y="202.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="560.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="582.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="604.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="626.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="670.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="692.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="714.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="eval-tint" x="736.5" y="224.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="560.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="582.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="604.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="626.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="670.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="out" x="692.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="714.5" y="246.5" width="18" height="18" rx="4"/>
+    <rect class="data-tint" x="736.5" y="246.5" width="18" height="18" rx="4"/>
   </g>
-  <g class="sans note">
-    <text x="112" y="33"><tspan class="cell" font-weight="600">train</tspan></text>
-    <text x="228" y="33"><tspan class="cell" font-weight="600">validation</tspan><tspan dx="6">selects the model</tspan></text>
-    <text x="464" y="33"><tspan class="cell" font-weight="600">test</tspan><tspan dx="6">is scored</tspan></text>
-    <text x="627" y="33"><tspan class="cell" font-weight="600">calibration</tspan><tspan dx="6">never scored</tspan></text>
-    <text x="845" y="33"><tspan class="cell" font-weight="600">excluded</tspan><tspan dx="6">no role</tspan></text>
-  </g>
-
-  <!-- Rows are subjects. The two header rows of the columns and the six rows are named once, left of the first grid;
-       the other grids name only the held-out row. -->
-  <text class="sans row" x="22" y="216" text-anchor="middle" transform="rotate(-90 22 216)">SUBJECTS</text>
-  <g class="sans tick" text-anchor="end">
-    <text x="84" y="122">task</text>
-    <text x="84" y="143">stimulus</text>
-  </g>
-
-  <!-- loso: the held-out subject's units are test; two seeded others validate; the rest train. -->
-  <g transform="translate(92 0)">
-    <text class="mono name" x="0" y="76">loso</text>
-    <text class="sans note" x="0" y="94">scores the held-out subject</text>
-    <g class="mono value" text-anchor="middle">
-      <text x="43" y="122">read</text>
-      <text x="137" y="122">listen</text>
-    </g>
-    <use href="#protocols-rules"/>
-    <g class="mono tick" text-anchor="middle">
-      <text x="10" y="143">0</text>
-      <text x="32" y="143">1</text>
-      <text x="54" y="143">2</text>
-      <text x="76" y="143">3</text>
-      <text x="104" y="143">2</text>
-      <text x="126" y="143">3</text>
-      <text x="148" y="143">4</text>
-      <text x="170" y="143">5</text>
-    </g>
-    <g class="mono value" text-anchor="end">
-      <text x="-8" y="165">S1</text>
-      <text x="-8" y="187">S2</text>
-      <text x="-8" y="209">S3</text>
-      <text class="cell" x="-8" y="231" font-weight="600">S4</text>
-      <text x="-8" y="253">S5</text>
-      <text x="-8" y="275">S6</text>
-    </g>
-    <g transform="translate(0 151)">
-      <use class="val" href="#protocols-subject"/>
-      <use class="train" href="#protocols-subject" y="22"/>
-      <use class="train" href="#protocols-subject" y="44"/>
-      <use class="test" href="#protocols-subject" y="66"/>
-      <use class="train" href="#protocols-subject" y="88"/>
-      <use class="val" href="#protocols-subject" y="110"/>
-    </g>
-  </g>
-
-  <!-- loso_stimulus: stimuli 0, 1 and 3 are held out; only they are test, and no other subject trains on them. -->
-  <g transform="translate(312 0)">
-    <text x="0" y="76"><tspan class="mono name">loso_stimulus</tspan><tspan class="mono value" dx="8">percent: 50</tspan></text>
-    <text class="sans note" x="0" y="94">scores only 3 of its 6 stimuli</text>
-    <g class="mono value" text-anchor="middle">
-      <text x="43" y="122">read</text>
-      <text x="137" y="122">listen</text>
-    </g>
-    <use href="#protocols-rules"/>
-    <g class="mono tick" text-anchor="middle">
-      <text class="accent" x="10" y="143" font-weight="600">0</text>
-      <text class="accent" x="32" y="143" font-weight="600">1</text>
-      <text x="54" y="143">2</text>
-      <text class="accent" x="76" y="143" font-weight="600">3</text>
-      <text x="104" y="143">2</text>
-      <text class="accent" x="126" y="143" font-weight="600">3</text>
-      <text x="148" y="143">4</text>
-      <text x="170" y="143">5</text>
-    </g>
-    <text class="mono cell" x="-8" y="231" text-anchor="end" font-weight="600">S4</text>
-    <g transform="translate(0 151)">
-      <use class="out" href="#protocols-held"/>
-      <use class="val" href="#protocols-kept"/>
-      <use class="out" href="#protocols-held" y="22"/>
-      <use class="train" href="#protocols-kept" y="22"/>
-      <use class="out" href="#protocols-held" y="44"/>
-      <use class="train" href="#protocols-kept" y="44"/>
-      <use class="test" href="#protocols-held" y="66"/>
-      <use class="out" href="#protocols-kept" y="66"/>
-      <use class="out" href="#protocols-held" y="88"/>
-      <use class="train" href="#protocols-kept" y="88"/>
-      <use class="out" href="#protocols-held" y="110"/>
-      <use class="val" href="#protocols-kept" y="110"/>
-    </g>
-  </g>
-
-  <!-- transfer_task has a fold per (subject, training task), so two hold S4 out; this is the one that trains on task
-       read: the others train and validate on read only, and the held-out subject is test on both tasks. -->
-  <g transform="translate(532 0)">
-    <text class="mono name" x="0" y="76">transfer_task</text>
-    <text class="sans note" x="0" y="94">trains the others on one task</text>
-    <g class="mono value" text-anchor="middle">
-      <text class="cell" x="43" y="122" font-weight="600">read</text>
-      <text x="137" y="122">listen</text>
-    </g>
-    <use href="#protocols-rules"/>
-    <g class="mono tick" text-anchor="middle">
-      <text x="10" y="143">0</text>
-      <text x="32" y="143">1</text>
-      <text x="54" y="143">2</text>
-      <text x="76" y="143">3</text>
-      <text x="104" y="143">2</text>
-      <text x="126" y="143">3</text>
-      <text x="148" y="143">4</text>
-      <text x="170" y="143">5</text>
-    </g>
-    <text class="mono cell" x="-8" y="231" text-anchor="end" font-weight="600">S4</text>
-    <g transform="translate(0 151)">
-      <use class="val" href="#protocols-task"/>
-      <use class="out" href="#protocols-task" x="94"/>
-      <use class="val" href="#protocols-task" y="22"/>
-      <use class="out" href="#protocols-task" x="94" y="22"/>
-      <use class="train" href="#protocols-task" y="44"/>
-      <use class="out" href="#protocols-task" x="94" y="44"/>
-      <use class="test" href="#protocols-subject" y="66"/>
-      <use class="train" href="#protocols-task" y="88"/>
-      <use class="out" href="#protocols-task" x="94" y="88"/>
-      <use class="train" href="#protocols-task" y="110"/>
-      <use class="out" href="#protocols-task" x="94" y="110"/>
-    </g>
-  </g>
-
-  <!-- enrollment: the held-out subject's units of stimuli 2, 3 and 4 calibrate; its other units are test. -->
-  <g transform="translate(752 0)">
-    <text x="0" y="76"><tspan class="mono name">enrollment</tspan><tspan class="mono value" dx="8">percent: 50</tspan></text>
-    <text class="sans note" x="0" y="94">calibrates on 3 of its 6 stimuli</text>
-    <g class="mono value" text-anchor="middle">
-      <text x="43" y="122">read</text>
-      <text x="137" y="122">listen</text>
-    </g>
-    <use href="#protocols-rules"/>
-    <g class="mono tick" text-anchor="middle">
-      <text x="10" y="143">0</text>
-      <text x="32" y="143">1</text>
-      <text class="amber" x="54" y="143" font-weight="600">2</text>
-      <text class="amber" x="76" y="143" font-weight="600">3</text>
-      <text class="amber" x="104" y="143" font-weight="600">2</text>
-      <text class="amber" x="126" y="143" font-weight="600">3</text>
-      <text class="amber" x="148" y="143" font-weight="600">4</text>
-      <text x="170" y="143">5</text>
-    </g>
-    <text class="mono cell" x="-8" y="231" text-anchor="end" font-weight="600">S4</text>
-    <g transform="translate(0 151)">
-      <use class="val" href="#protocols-subject"/>
-      <use class="train" href="#protocols-subject" y="22"/>
-      <use class="train" href="#protocols-subject" y="44"/>
-      <g class="test">
-        <use href="#protocols-unit" y="66"/>
-        <use href="#protocols-unit" x="22" y="66"/>
-        <use href="#protocols-unit" x="160" y="66"/>
-      </g>
-      <g class="cal">
-        <use href="#protocols-unit" x="44" y="66"/>
-        <use href="#protocols-unit" x="66" y="66"/>
-        <use href="#protocols-unit" x="94" y="66"/>
-        <use href="#protocols-unit" x="116" y="66"/>
-        <use href="#protocols-unit" x="138" y="66"/>
-      </g>
-      <g class="amber">
-        <circle cx="54" cy="76" r="2.25"/>
-        <circle cx="76" cy="76" r="2.25"/>
-        <circle cx="104" cy="76" r="2.25"/>
-        <circle cx="126" cy="76" r="2.25"/>
-        <circle cx="148" cy="76" r="2.25"/>
-      </g>
-      <use class="train" href="#protocols-subject" y="88"/>
-      <use class="val" href="#protocols-subject" y="110"/>
-    </g>
-  </g>
-
-  <text class="sans note" x="92" y="312">Each grid shows its protocol's fold that holds S4 out. <tspan class="mono" font-size="10.5">transfer_task</tspan> has two; the one drawn trains on <tspan class="mono" font-size="10.5">read</tspan>. Synthetic dataset <tspan class="mono" font-size="10.5">readers</tspan>, seed 0.</text>
+  <path class="alert-fill" d="M564.5 272 h10 l-5 -6 Z"/>
+  <path class="alert-fill" d="M586.5 272 h10 l-5 -6 Z"/>
+  <path class="alert-fill" d="M630.5 272 h10 l-5 -6 Z"/>
+  <path class="alert-fill" d="M696.5 272 h10 l-5 -6 Z"/>
+  <text class="alert-tag sans small" x="774" y="273">held-out stimuli</text>
+  <text class="sub sans small" x="30" y="318">Synthetic dataset readers, seed 0.</text>
 </svg>

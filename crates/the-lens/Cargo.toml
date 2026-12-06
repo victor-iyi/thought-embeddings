@@ -1,6 +1,6 @@
 [package]
 name = "the-lens"
-description = "Lens: saliency, attention and latency read-outs for one reading"
+description = "Lens: read-outs of a trained space (projections, probes, the property report) from store artifacts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,17 @@ authors.workspace = true
 
 [dependencies]
 the-store.workspace = true
-the-nn.workspace = true
+# The labels' layout, join and reader live with the run's other artifacts.
+the-runs.workspace = true
+# Probes, statistics and the dense product; a run's scorecards are read through its report layout.
 the-verdict.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

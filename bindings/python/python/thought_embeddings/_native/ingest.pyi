@@ -4,16 +4,42 @@
 """The ingest engine, for any implemented dataset: fetch, build once, verify, and the source index."""
 
 from os import PathLike
-from typing import Final, SupportsIndex, final
+from typing import Final, Literal, SupportsIndex, final
 
 from _typeshed import SupportsGetItem
 
+from thought_embeddings.ingest.build import BuildRecord
+from thought_embeddings.ingest.schema import Probe
+from thought_embeddings.ingest.source import FetchRecord, SourceIndexRecord, VerifyRecord
+
+from . import Cancel, Task
 from .store import Store
 
-__all__ = ['DATASETS', 'IngestError', 'build', 'fetch', 'probe', 'require_verified', 'source_index', 'verify']
+__all__ = [
+    'DATASETS',
+    'FetchOutcome',
+    'ParityState',
+    'IngestError',
+    'build',
+    'fetch',
+    'probe',
+    'require_verified',
+    'source_index',
+    'start_build',
+    'start_fetch',
+    'start_source_index',
+    'start_verify',
+    'verify',
+]
 
 DATASETS: Final[list[str]]
 """The ids of the implemented datasets."""
+
+type FetchOutcome = Literal['present', 'downloaded', 'resumed']
+"""How `fetch` obtained a file."""
+
+type ParityState = Literal['unchecked', 'pass', 'fail']
+"""Whether a unit's native digest was compared with the independent reference, and how it came out."""
 
 @final
 class IngestError(Exception):
@@ -54,9 +80,11 @@ def build(
     fetch: bool = False,
     *,
     downloads: SupportsIndex | None = None,
+    refresh: bool = False,
     dataset_index: bool = False,
     source_index: bool = False,
-) -> dict[str, object]:
+    cancel: Cancel | None = None,
+) -> BuildRecord:
     """Builds a dataset into the store, once.
 
     A build is every unit's native parse (each source byte read once), its lowering to THE-IR, the source and
@@ -76,16 +104,19 @@ def build(
         fetch (bool): Download whatever the source folder lacks first, as `fetch` does.
         downloads (SupportsIndex | None): With `fetch`, downloads at once (at most 6, which is the default); 0 counts as
             1.
+        refresh (bool): With `fetch`, list the dataset's remote again even when the pinned source index covers every
+            file.
         dataset_index (bool): Also return the dataset index this build pinned, each recording located in the store.
         source_index (bool): Also return the source index this build pinned, each unit's native artifact located.
+        cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: What the build did: `dataset`, `key` (the dataset index), `source` (the source index),
-        `parsed` and `lowered` (units done by this run), `raced` (parses and lowerings done twice, because another run
-        published the same artifact first), `nothing_done`, `capabilities`, and `unmet`: capabilities
-        `datasets/registry.toml` expects that the lowered data does not give. When asked for, also `dataset_index` (as
-        the `ir` module's `dataset_index` returns it) and `source_index` (as `source_index` returns it), both taken from
-        this run rather than read back through the pins.
+        BuildRecord: What the build did: `dataset`, `key` (the dataset index), `source` (the source index), `parsed` and
+        `lowered` (units done by this run), `raced` (parses and lowerings done twice, because another run published
+        the same artifact first), `nothing_done`, `capabilities`, and `unmet`: capabilities
+        `datasets/registry.toml` expects that the lowered data does not give. When asked for, also `dataset_index`
+        (as the `ir` module's `dataset_index` returns it) and `source_index` (as `source_index` returns it), both
+        taken from this run rather than read back through the pins.
 
     Raises:
         IngestError: The dataset has no adapter, its source is missing, a download fails, or a file cannot be read;
@@ -104,7 +135,10 @@ def fetch(
     dataset: str = 'zuco1',
     source: str | PathLike[str] | None = None,
     downloads: SupportsIndex | None = None,
-) -> dict[str, object]:
+    *,
+    refresh: bool = False,
+    cancel: Cancel | None = None,
+) -> FetchRecord:
     """Downloads a dataset's published files into its source folder.
 
     Downloads run in parallel and resume a partial file. Each file is checked against its published checksum and
@@ -117,11 +151,13 @@ def fetch(
         source (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`, else
             under `res/data` in the thought-embeddings workspace.
         downloads (SupportsIndex | None): Downloads at once (at most 6, which is the default); 0 counts as 1.
+        refresh (bool): List the dataset's remote again even when the pinned source index covers every file.
+        cancel (Cancel | None): Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes
-        received from the hosts), `seconds`, `files`, each with `path`, `bytes` and `outcome` (`'present'`,
-        `'downloaded'` or `'resumed'`), and `leftovers`: partial downloads no fetched file will complete, left in place.
+        FetchRecord: What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes received
+        from the hosts), `seconds`, `files`, each with `path`, `bytes` and `outcome` (`'present'`, `'downloaded'` or
+        `'resumed'`), and `leftovers`: partial downloads no fetched file will complete, left in place.
 
     Raises:
         IngestError: The dataset has no adapter or names no remote source, a download fails or does not match its
@@ -134,7 +170,7 @@ def fetch(
         'present'
     """
 
-def probe(path: str | PathLike[str]) -> dict[str, object]:
+def probe(path: str | PathLike[str]) -> Probe:
     """Dumps any MAT v5 file's schema: every path pattern with its classes, storage types, dims and counts.
 
     Struct arrays are read one element at a time, so memory stays bounded by one element however large the file.
@@ -143,7 +179,7 @@ def probe(path: str | PathLike[str]) -> dict[str, object]:
         path (str | PathLike[str]): The `.mat` file.
 
     Returns:
-        dict[str, object]: `header`, `bytes` and `variables`; each variable has `name`, `class`, `dims`, `compressed`,
+        Probe: `header`, `bytes` and `variables`; each variable has `name`, `class`, `dims`, `compressed`,
         `stored_bytes`, `paths` (one record per path pattern) and `field_sets`.
 
     Raises:
@@ -155,23 +191,23 @@ def probe(path: str | PathLike[str]) -> dict[str, object]:
         'sentenceData'
     """
 
-def require_verified(verified: bool, files: SupportsGetItem[int, tuple[str, str]]) -> None:
+def require_verified(verified: bool, files: SupportsGetItem[int, tuple[str, ParityState]]) -> None:
     """The source gate, shared with Rust: raises unless `verified` is set and every unit's parity state is `'pass'`.
 
     Args:
         verified (bool): The index's `verified` flag.
-        files (SupportsGetItem[int, tuple[str, str]]): Each unit's name and parity state (`'unchecked'`, `'pass'` or
-            `'fail'`).
+        files (SupportsGetItem[int, tuple[str, ParityState]]): Each unit's name and parity state (`'unchecked'`,
+            `'pass'` or `'fail'`).
 
     Raises:
-        IngestError: The index is unverified, naming how many units are unchecked and which failed, or a state is
-            not one of the three.
+        IngestError: The index is unverified, naming how many units are unchecked and which failed.
+        ValueError: A state is not one of the three; the message lists them.
 
     Example:
         >>> require_verified(True, [('resultsZAB_NR.mat', 'pass')])
     """
 
-def source_index(store: Store, dataset: str = 'zuco1') -> dict[str, object] | None:
+def source_index(store: Store, dataset: str = 'zuco1', *, cancel: Cancel | None = None) -> SourceIndexRecord | None:
     """Reads the pinned source index of a dataset without building anything.
 
     Each unit's native artifact is located in the store, on every core. The lookup runs on a worker thread while
@@ -180,9 +216,10 @@ def source_index(store: Store, dataset: str = 'zuco1') -> dict[str, object] | No
     Args:
         store (Store): The store to read.
         dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object] | None: The source index: `key`, `dataset`, `native` (the native artifact kind), `verified`
+        SourceIndexRecord | None: The source index: `key`, `dataset`, `native` (the native artifact kind), `verified`
         and `units`, each unit with its native artifact directory as `root`; or `None` if the dataset was never built
         into this store.
 
@@ -197,6 +234,122 @@ def source_index(store: Store, dataset: str = 'zuco1') -> dict[str, object] | No
         True
     """
 
+def start_build(
+    store: Store,
+    dataset: str = 'zuco1',
+    source: str | PathLike[str] | None = None,
+    jobs: SupportsIndex | None = None,
+    fetch: bool = False,
+    *,
+    downloads: SupportsIndex | None = None,
+    refresh: bool = False,
+    dataset_index: bool = False,
+    source_index: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `build` and returns its `Task` at once.
+
+    With `fetch`, the downloads run on the async runtime and each unit builds as its files land, holding no thread
+    while it waits; without, the build runs on a Task thread. It takes `build`'s arguments and its result is
+    `build`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store to build into.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        source (str | PathLike[str] | None): The dataset's folder, as `build` takes it.
+        jobs (SupportsIndex | None): Units run at once; 0 counts as 1.
+        fetch (bool): Download whatever the source folder lacks first.
+        downloads (SupportsIndex | None): With `fetch`, downloads at once (at most 6, which is the default); 0 counts as
+            1.
+        refresh (bool): With `fetch`, list the dataset's remote again even when the pinned source index covers every
+            file.
+        dataset_index (bool): Also return the dataset index this build pinned.
+        source_index (bool): Also return the source index this build pinned.
+        cancel (Cancel | None): Stops the build when fired.
+
+    Returns:
+        Task: The Task, whose result is the record `build` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        IngestError: The dataset has no adapter, or no default source folder can be named.
+    """
+
+def start_fetch(
+    store: Store,
+    dataset: str = 'zuco1',
+    source: str | PathLike[str] | None = None,
+    downloads: SupportsIndex | None = None,
+    *,
+    refresh: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `fetch` and returns its `Task` at once: the downloads run on the async runtime, holding no thread.
+
+    It takes `fetch`'s arguments and its result is `fetch`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store whose source-fingerprint cache records each download.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        source (str | PathLike[str] | None): Where the files go, as `fetch` takes it.
+        downloads (SupportsIndex | None): Downloads at once (at most 6, which is the default); 0 counts as 1.
+        refresh (bool): List the dataset's remote again even when the pinned source index covers every file.
+        cancel (Cancel | None): Stops the fetch when fired.
+
+    Returns:
+        Task: The Task, whose result is the record `fetch` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        IngestError: The dataset has no adapter.
+    """
+
+def start_source_index(store: Store, dataset: str = 'zuco1', *, cancel: Cancel | None = None) -> Task:
+    """Starts `source_index` and returns its `Task` at once: the lookup runs on a Task thread.
+
+    It takes `source_index`'s arguments and its result is `source_index`'s, from the running loop.
+
+    Args:
+        store (Store): The store to read.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired.
+
+    Returns:
+        Task: The Task, whose result is the index `source_index` returns, or None.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_verify(
+    store: Store,
+    dataset: str = 'zuco1',
+    references: str | PathLike[str] | None = None,
+    jobs: SupportsIndex | None = None,
+    *,
+    allow_missing: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `verify` and returns its `Task` at once: the digests run on a Task thread.
+
+    It takes `verify`'s arguments and its result is `verify`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store holding the built dataset.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        references (str | PathLike[str] | None): The reference-digest folder, as `verify` takes it.
+        jobs (SupportsIndex | None): Units digested at once; 0 counts as 1.
+        allow_missing (bool): Accept a folder without a reference for some units.
+        cancel (Cancel | None): Stops the check when fired.
+
+    Returns:
+        Task: The Task, whose result is the record `verify` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        IngestError: The dataset has no adapter, or no default reference folder can be named.
+    """
+
 def verify(
     store: Store,
     dataset: str = 'zuco1',
@@ -204,7 +357,8 @@ def verify(
     jobs: SupportsIndex | None = None,
     *,
     allow_missing: bool = False,
-) -> dict[str, object]:
+    cancel: Cancel | None = None,
+) -> VerifyRecord:
     """Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`).
 
     The digests are computed on every core. The source and dataset indexes are republished, verified only if every
@@ -219,10 +373,11 @@ def verify(
         jobs (SupportsIndex | None): Units digested at once (default: the available cores, fewer on a small-memory
             machine); 0 counts as 1.
         allow_missing (bool): Accept a folder without a reference for some units (the dataset then stays unverified).
+        cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with
-        no reference) and `source_index`: the republished source index as `source_index` returns it, taken from this run
+        VerifyRecord: `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with no
+        reference) and `source_index`: the republished source index as `source_index` returns it, taken from this run
         rather than read back through the pin.
 
     Raises:

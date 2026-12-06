@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 436" width="960" height="436" role="img" aria-labelledby="verdict-scorecard-title verdict-scorecard-desc">
+  <title id="verdict-scorecard-title">One bootstrap pass: every metric's interval and the paired score-minus-floor interval</title>
+  <desc id="verdict-scorecard-desc">How a scorecard gets its intervals: six scored queries keep their own score and floor values; each bootstrap draw of queries, with replacement, lights the same rows in both columns, and its mean of score minus floor drops into a histogram whose 95 percent interval lies above 0, so the floor is cleared. In a twelve-second loop four draws do this in turn. Below, p for top-K is the binomial tail at the chance level, and a fold summary takes only folds scored on one basis.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+    .bold { font-weight: 600; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .card-fill { fill: #f6f8fa; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .dash-box { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-tag { fill: #9a6700; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .floor-fill { fill: #bc4c00; }
+    .floor-tag { fill: #bc4c00; }
+    .label-bg { fill: #ffffff; }
+    .lit { fill: #fff8c5; stroke: #d4a72c; }
+    .zero { stroke: #1f2328; stroke-width: 1.5; }
+    .ci { stroke: #1a7f37; stroke-width: 3; stroke-linecap: round; }
+    .dot { fill: #8c959f; }
+    .new-dot { fill: #bf8700; }
+    .pmf { fill: #d1d9e0; }
+    .tail { fill: #0969da; }
+    .mark { stroke: #1f2328; stroke-width: 1.5; stroke-dasharray: 3 2; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .card-fill { fill: #151b23; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .dash-box { stroke: #656c76; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-tag { fill: #d29922; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .floor-fill { fill: #db6d28; }
+      .floor-tag { fill: #db6d28; }
+      .label-bg { fill: #0d1117; }
+      .lit { fill: #272115; stroke: #9e6a03; }
+      .zero { stroke: #f0f6fc; }
+      .ci { stroke: #3fb950; }
+      .dot { fill: #656c76; }
+      .new-dot { fill: #d29922; }
+      .pmf { fill: #3d444d; }
+      .tail { fill: #4493f8; }
+      .mark { stroke: #f0f6fc; }
+    }
+
+    /* One loop of 12 s: four resamples of 2.7 s each (0-90%), then a rest. In each, one draw of query indexes lights
+       its rows in both columns at once, and its mean difference drops into the histogram. The still frame shows the
+       first draw and every dot. */
+    .anim { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .d1 { animation-name: d1; } .d2 { animation-name: d2; } .d3 { animation-name: d3; } .d4 { animation-name: d4; }
+    .f1 { animation-name: f1; } .f2 { animation-name: f2; } .f3 { animation-name: f3; } .f4 { animation-name: f4; }
+    .hide { opacity: 0; }
+    @keyframes d1 { 0%, 0% { opacity: 0; } 1.5%, 20% { opacity: 1; } 21.5%, 100% { opacity: 0; } }
+    @keyframes f1 { 0%, 8% { opacity: 0; transform: translateY(-70px); } 9% { opacity: 1; transform: translateY(-70px); } 14%, 94% { opacity: 1; transform: translateY(0); } 98%, 100% { opacity: 0; transform: translateY(-70px); } }
+    @keyframes d2 { 0%, 22.5% { opacity: 0; } 24%, 42.5% { opacity: 1; } 44%, 100% { opacity: 0; } }
+    @keyframes f2 { 0%, 30.5% { opacity: 0; transform: translateY(-70px); } 31.5% { opacity: 1; transform: translateY(-70px); } 36.5%, 94% { opacity: 1; transform: translateY(0); } 98%, 100% { opacity: 0; transform: translateY(-70px); } }
+    @keyframes d3 { 0%, 45% { opacity: 0; } 46.5%, 65% { opacity: 1; } 66.5%, 100% { opacity: 0; } }
+    @keyframes f3 { 0%, 53% { opacity: 0; transform: translateY(-70px); } 54% { opacity: 1; transform: translateY(-70px); } 59%, 94% { opacity: 1; transform: translateY(0); } 98%, 100% { opacity: 0; transform: translateY(-70px); } }
+    @keyframes d4 { 0%, 67.5% { opacity: 0; } 69%, 87.5% { opacity: 1; } 89%, 100% { opacity: 0; } }
+    @keyframes f4 { 0%, 75.5% { opacity: 0; transform: translateY(-70px); } 76.5% { opacity: 1; transform: translateY(-70px); } 81.5%, 94% { opacity: 1; transform: translateY(0); } 98%, 100% { opacity: 0; transform: translateY(-70px); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+  <defs>
+    <marker id="verdict-scorecard-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="435" rx="14"/>
+  <text class="cap sans" x="30" y="32">THE SCORECARD: ONE BOOTSTRAP PASS, PAIRED</text>
+
+  <!-- each scored query keeps its own numbers, for the score and for each floor -->
+  <rect class="card" x="30" y="48" width="300" height="232" rx="12"/>
+  <text class="sub sans small" x="46" y="72">query</text>
+  <text class="ink sans small bold" x="96" y="72">score</text>
+  <text class="floor-tag sans small bold" x="214" y="72">floor</text>
+  <g class="anim d1">
+    <rect class="lit" x="88" y="83" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="111" width="236" height="24" rx="5"/>
+    <text class="train-tag sans tag" x="66" y="127" text-anchor="middle">×2</text>
+    <rect class="lit" x="88" y="167" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="195" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="223" width="236" height="24" rx="5"/>
+  </g>
+  <g class="anim d2 hide">
+    <rect class="lit" x="88" y="83" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="139" width="236" height="24" rx="5"/>
+    <text class="train-tag sans tag" x="66" y="155" text-anchor="middle">×2</text>
+    <rect class="lit" x="88" y="195" width="236" height="24" rx="5"/>
+    <text class="train-tag sans tag" x="66" y="211" text-anchor="middle">×2</text>
+    <rect class="lit" x="88" y="223" width="236" height="24" rx="5"/>
+  </g>
+  <g class="anim d3 hide">
+    <rect class="lit" x="88" y="83" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="111" width="236" height="24" rx="5"/>
+    <text class="train-tag sans tag" x="66" y="127" text-anchor="middle">×2</text>
+    <rect class="lit" x="88" y="139" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="167" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="223" width="236" height="24" rx="5"/>
+  </g>
+  <g class="anim d4 hide">
+    <rect class="lit" x="88" y="83" width="236" height="24" rx="5"/>
+    <text class="train-tag sans tag" x="66" y="99" text-anchor="middle">×2</text>
+    <rect class="lit" x="88" y="111" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="167" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="195" width="236" height="24" rx="5"/>
+    <rect class="lit" x="88" y="223" width="236" height="24" rx="5"/>
+  </g>
+  <text class="ink mono small" x="46" y="99">q1</text>
+  <rect class="sheet" x="92" y="85" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="85" width="110" height="20" rx="4"/>
+  <text class="ink mono small" x="46" y="127">q2</text>
+  <rect class="sheet" x="92" y="113" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="113" width="110" height="20" rx="4"/>
+  <text class="ink mono small" x="46" y="155">q3</text>
+  <rect class="sheet" x="92" y="141" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="141" width="110" height="20" rx="4"/>
+  <text class="ink mono small" x="46" y="183">q4</text>
+  <rect class="sheet" x="92" y="169" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="169" width="110" height="20" rx="4"/>
+  <text class="ink mono small" x="46" y="211">q5</text>
+  <rect class="sheet" x="92" y="197" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="197" width="110" height="20" rx="4"/>
+  <text class="ink mono small" x="46" y="239">q6</text>
+  <rect class="sheet" x="92" y="225" width="110" height="20" rx="4"/><rect class="sheet" x="210" y="225" width="110" height="20" rx="4"/>
+  <rect class="data-fill" x="96" y="90" width="100" height="10" rx="2"/><rect class="floor-fill" x="214" y="90" width="50" height="10" rx="2"/>
+  <rect class="data-fill" x="96" y="118" width="33" height="10" rx="2"/><rect class="floor-fill" x="214" y="118" width="33" height="10" rx="2"/>
+  <rect class="data-fill" x="96" y="146" width="100" height="10" rx="2"/><rect class="floor-fill" x="214" y="146" width="25" height="10" rx="2"/>
+  <rect class="data-fill" x="96" y="174" width="50" height="10" rx="2"/><rect class="floor-fill" x="214" y="174" width="50" height="10" rx="2"/>
+  <rect class="data-fill" x="96" y="202" width="25" height="10" rx="2"/><rect class="floor-fill" x="214" y="202" width="20" height="10" rx="2"/>
+  <rect class="data-fill" x="96" y="230" width="100" height="10" rx="2"/><rect class="floor-fill" x="214" y="230" width="33" height="10" rx="2"/>
+
+  <!-- one draw: query indexes with replacement, shared by every column -->
+  <path class="wire" d="M330 150 H372" marker-end="url(#verdict-scorecard-arrow)"/>
+  <rect class="card" x="378" y="96" width="196" height="110" rx="12"/>
+  <text class="cap sans" x="394" y="120">ONE DRAW</text>
+  <text class="ink mono body anim d1" x="394" y="150">q2 q5 q2 q6 q1 q4</text>
+  <text class="ink mono body anim d2 hide" x="394" y="150">q3 q3 q1 q6 q5 q5</text>
+  <text class="ink mono body anim d3 hide" x="394" y="150">q4 q1 q2 q2 q6 q3</text>
+  <text class="ink mono body anim d4 hide" x="394" y="150">q5 q6 q4 q1 q1 q2</text>
+  <text class="sub sans small" x="394" y="178">same rows, score and floor</text>
+  <path class="wire" d="M574 150 H616" marker-end="url(#verdict-scorecard-arrow)"/>
+
+  <!-- the mean of score minus floor in each draw, over many draws -->
+  <rect class="card" x="622" y="48" width="308" height="232" rx="12"/>
+  <text class="cap sans" x="638" y="72">MEAN OF SCORE − FLOOR</text>
+  <circle class="dot" cx="662" cy="214" r="4"/>
+  <circle class="dot" cx="687" cy="214" r="4"/>
+  <circle class="dot" cx="687" cy="205" r="4"/>
+  <circle class="dot" cx="712" cy="214" r="4"/>
+  <circle class="dot" cx="712" cy="205" r="4"/>
+  <circle class="dot" cx="712" cy="196" r="4"/>
+  <circle class="dot" cx="712" cy="187" r="4"/>
+  <circle class="dot" cx="737" cy="214" r="4"/>
+  <circle class="dot" cx="737" cy="205" r="4"/>
+  <circle class="dot" cx="737" cy="196" r="4"/>
+  <circle class="dot" cx="737" cy="187" r="4"/>
+  <circle class="dot" cx="737" cy="178" r="4"/>
+  <circle class="dot" cx="737" cy="169" r="4"/>
+  <circle class="dot" cx="762" cy="214" r="4"/>
+  <circle class="dot" cx="762" cy="205" r="4"/>
+  <circle class="dot" cx="762" cy="196" r="4"/>
+  <circle class="dot" cx="762" cy="187" r="4"/>
+  <circle class="dot" cx="762" cy="178" r="4"/>
+  <circle class="dot" cx="762" cy="169" r="4"/>
+  <circle class="dot" cx="762" cy="160" r="4"/>
+  <circle class="dot" cx="762" cy="151" r="4"/>
+  <circle class="dot" cx="787" cy="214" r="4"/>
+  <circle class="dot" cx="787" cy="205" r="4"/>
+  <circle class="dot" cx="787" cy="196" r="4"/>
+  <circle class="dot" cx="787" cy="187" r="4"/>
+  <circle class="dot" cx="787" cy="178" r="4"/>
+  <circle class="dot" cx="787" cy="169" r="4"/>
+  <circle class="dot" cx="787" cy="160" r="4"/>
+  <circle class="dot" cx="787" cy="151" r="4"/>
+  <circle class="dot" cx="787" cy="142" r="4"/>
+  <circle class="dot" cx="812" cy="214" r="4"/>
+  <circle class="dot" cx="812" cy="205" r="4"/>
+  <circle class="dot" cx="812" cy="196" r="4"/>
+  <circle class="dot" cx="812" cy="187" r="4"/>
+  <circle class="dot" cx="812" cy="178" r="4"/>
+  <circle class="dot" cx="812" cy="169" r="4"/>
+  <circle class="dot" cx="812" cy="160" r="4"/>
+  <circle class="dot" cx="837" cy="214" r="4"/>
+  <circle class="dot" cx="837" cy="205" r="4"/>
+  <circle class="dot" cx="837" cy="196" r="4"/>
+  <circle class="dot" cx="837" cy="187" r="4"/>
+  <circle class="dot" cx="837" cy="178" r="4"/>
+  <circle class="dot" cx="862" cy="214" r="4"/>
+  <circle class="dot" cx="862" cy="205" r="4"/>
+  <circle class="dot" cx="862" cy="196" r="4"/>
+  <circle class="dot" cx="887" cy="214" r="4"/>
+  <circle class="new-dot anim f1" cx="762" cy="142" r="4"/>
+  <circle class="new-dot anim f2" cx="712" cy="178" r="4"/>
+  <circle class="new-dot anim f3" cx="787" cy="133" r="4"/>
+  <circle class="new-dot anim f4" cx="737" cy="160" r="4"/>
+  <line class="faint-line" x1="640" y1="220" x2="914" y2="220"/>
+  <line class="zero" x1="650" y1="84" x2="650" y2="226"/>
+  <text class="ink sans small bold" x="650" y="242" text-anchor="middle">0</text>
+  <line class="ci" x1="687" y1="96" x2="862" y2="96"/>
+  <text class="eval-tag sans small bold" x="774.5" y="88" text-anchor="middle">95% interval, above 0</text>
+  <rect class="eval-tint" x="731" y="230" width="132" height="18" rx="9"/><text class="eval-tag sans tag" x="797" y="243" text-anchor="middle">the floor is cleared</text>
+
+  <!-- p for top-K, and the summary over folds -->
+  <rect class="card" x="30" y="298" width="440" height="116" rx="12"/>
+  <text class="cap sans" x="46" y="322">P FOR TOP-K: A BINOMIAL TAIL</text>
+  <rect class="pmf" x="52" y="392.0" width="11" height="4.0" rx="1"/>
+  <rect class="pmf" x="67" y="382.0" width="11" height="14.0" rx="1"/>
+  <rect class="pmf" x="82" y="366.0" width="11" height="30.0" rx="1"/>
+  <rect class="pmf" x="97" y="348.0" width="11" height="48.0" rx="1"/>
+  <rect class="pmf" x="112" y="340.0" width="11" height="56.0" rx="1"/>
+  <rect class="pmf" x="127" y="346.0" width="11" height="50.0" rx="1"/>
+  <rect class="pmf" x="142" y="360.0" width="11" height="36.0" rx="1"/>
+  <rect class="pmf" x="157" y="374.0" width="11" height="22.0" rx="1"/>
+  <rect class="tail" x="172" y="384.0" width="11" height="12.0" rx="1"/>
+  <rect class="tail" x="187" y="388.0" width="11" height="8.0" rx="1"/>
+  <rect class="tail" x="202" y="391.0" width="11" height="5.0" rx="1"/>
+  <rect class="tail" x="217" y="393.0" width="11" height="3.0" rx="1"/>
+  <rect class="tail" x="232" y="394.0" width="11" height="2.0" rx="1"/>
+  <rect class="tail" x="247" y="394.8" width="11" height="1.2" rx="1"/>
+  <line class="mark" x1="170" y1="334" x2="170" y2="400"/>
+  <text class="ink sans small" x="176" y="346">hits seen</text>
+  <text class="sub sans small" x="270" y="376">p: the tail at chance</text>
+  <rect class="card" x="490" y="298" width="440" height="116" rx="12"/>
+  <text class="cap sans" x="506" y="322">LOSO SUMMARY: FOLDS ON ONE BASIS</text>
+  <rect class="eval-tint" x="506" y="336" width="42" height="26" rx="6"/>
+  <rect class="eval-tint" x="556" y="336" width="42" height="26" rx="6"/>
+  <rect class="eval-tint" x="606" y="336" width="42" height="26" rx="6"/>
+  <rect class="eval-tint" x="656" y="336" width="42" height="26" rx="6"/>
+  <rect class="eval-tint" x="706" y="336" width="42" height="26" rx="6"/>
+  <rect class="eval-tint" x="756" y="336" width="42" height="26" rx="6"/>
+  <path class="wire" d="M806 349 H826" marker-end="url(#verdict-scorecard-arrow)"/>
+  <text class="ink sans small" x="832" y="353">one summary</text>
+  <rect class="alert-tint" x="506" y="376" width="42" height="26" rx="6"/>
+  <text class="sub sans small" x="558" y="393">another basis: refused</text>
+</svg>

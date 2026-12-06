@@ -1,17 +1,19 @@
-//! A whole fetch: listed, downloaded and checked end to end, failures named, and the order and number of downloads
-//! at once.
+//! A whole fetch: listed, downloaded and checked end to end, failures named, the order and number of downloads at
+//! once, the threads a blocking fetch refuses, and the futures of the async forms.
 
 use std::fs;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use the_adapter::{IngestError, Remote, RemoteFile};
-use the_store::Cancel;
+use the_store::{Cancel, Store};
 
-use super::{BODY, Bench, FAST, Reply, TestResult, Toy, honest, published, serve, serve_at};
+use super::{BODY, Bench, FAST, Reply, TestResult, Toy, honest, in_child, published, serve, serve_at, stream};
+use crate::fetch::files::fetch_files_with;
 use crate::fetch::partial::partial_path;
-use crate::fetch::{FetchSummary, Fetched, MAX_DOWNLOADS, fetch_with};
+use crate::fetch::run::fetch_with;
+use crate::fetch::{FetchOptions, FetchSummary, Fetched, MAX_DOWNLOADS, fetch_async, fetch_files_async};
 use crate::jobs::Options;
 use crate::testing::{Seen, sha256};
 
@@ -146,8 +148,8 @@ fn a_fetch_cancelled_before_it_starts_asks_the_host_nothing() -> TestResult {
 }
 
 /// Fetches twelve files with `downloads` asked for, from a host that holds every request until `expected` of them are in
-/// flight at once (or gives up waiting), on a caller's pool of one thread. Returns the most requests in flight at
-/// once, and the summary.
+/// flight at once (or gives up waiting), from a plain thread. Returns the most requests in flight at once, and the
+/// summary.
 fn most_at_once(downloads: usize, expected: usize) -> Result<(usize, FetchSummary), Box<dyn std::error::Error>> {
   let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
 
@@ -194,34 +196,250 @@ fn most_at_once(downloads: usize, expected: usize) -> Result<(usize, FetchSummar
     jobs: 1,
     downloads,
     cancel: Cancel::new(),
+    ..Options::default()
   };
 
-  // The caller's pool has one thread: the downloads run on threads of the fetch's own, so it does not bound them.
-  let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
-  let summary = pool.install(|| fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, "unused"))?;
+  // The downloads run on the runtime, so the caller's threads do not bound them.
+  let summary = fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, "unused")?;
 
   Ok((most.load(Ordering::SeqCst), summary))
 }
 
+// The process's network permits are shared by every test of the binary, so a count of downloads at once is taken in
+// a process of its own, on a runtime of one worker: the downloads wait on sockets, not on threads.
 #[test]
 fn no_more_than_max_downloads_run_at_once_whatever_was_asked_or_the_callers_pool_has() -> TestResult {
-  let (most, summary) = most_at_once(64, MAX_DOWNLOADS)?;
+  let name = "no_more_than_max_downloads_run_at_once_whatever_was_asked_or_the_callers_pool_has";
 
-  assert_eq!(summary.files.len(), 2 * MAX_DOWNLOADS);
-  assert_eq!(most, MAX_DOWNLOADS, "the cap is reached and never passed");
+  in_child(module_path!(), name, Some(1), &[], || {
+    let (most, summary) = most_at_once(64, MAX_DOWNLOADS)?;
+
+    assert_eq!(summary.files.len(), 2 * MAX_DOWNLOADS);
+    assert_eq!(most, MAX_DOWNLOADS, "the cap is reached and never passed");
+
+    Ok(())
+  })
+}
+
+#[test]
+fn fewer_downloads_than_the_cap_run_that_many_at_once() -> TestResult {
+  in_child(
+    module_path!(),
+    "fewer_downloads_than_the_cap_run_that_many_at_once",
+    Some(1),
+    &[],
+    || {
+      let (most, summary) = most_at_once(2, 2)?;
+
+      assert_eq!(summary.files.len(), 2 * MAX_DOWNLOADS);
+      assert_eq!(most, 2, "two at once, never more");
+
+      // Zero downloads count as one.
+      assert_eq!(most_at_once(0, 1)?.0, 1);
+
+      Ok(())
+    },
+  )
+}
+
+#[test]
+fn the_old_call_inside_a_one_thread_pool_returns_wrong_thread() -> TestResult {
+  let (address, server) = serve(|_, _| Reply::ok(BODY));
+  let bench = Bench::new()?;
+
+  let toy = Toy {
+    remote: Some(Remote::Files(vec![published(&address, true)])),
+  };
+
+  let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+  let fetched = pool.install(|| fetch_with(&bench.store, &toy, &bench.root(), &Options::default(), &FAST, "unused"));
+
+  assert!(
+    matches!(
+      fetched,
+      Err(IngestError::WrongThread {
+        use_instead: "the_ingest::fetch_async"
+      })
+    ),
+    "{fetched:?}"
+  );
+
+  let files = [published(&address, true)];
+  let got = pool.install(|| fetch_files_with(&files, &bench.root(), &FetchOptions::default(), &Cancel::new(), &FAST));
+
+  assert!(
+    matches!(
+      got,
+      Err(IngestError::WrongThread {
+        use_instead: "the_ingest::fetch_files_async"
+      })
+    ),
+    "{got:?}"
+  );
+
+  assert_eq!(server.seen(), [], "nothing was asked of the host");
+  assert!(bench.read().is_err() && !bench.partial_left());
 
   Ok(())
 }
 
 #[test]
-fn fewer_downloads_than_the_cap_run_that_many_at_once() -> TestResult {
-  let (most, summary) = most_at_once(2, 2)?;
+fn downloads_1_keeps_one_exchange_in_flight() -> TestResult {
+  let (address, server) = serve(|_, _| Reply::ok(BODY));
+  server.set_delay(Duration::from_millis(20));
 
-  assert_eq!(summary.files.len(), 2 * MAX_DOWNLOADS);
-  assert_eq!(most, 2, "two at once, never more");
+  let files = (0..4)
+    .map(|i| RemoteFile {
+      path: format!("f{i}.csv"),
+      url: format!("{address}/f{i}.csv"),
+      bytes: Some(BODY.len() as u64),
+      sha256: None,
+    })
+    .collect();
 
-  // Zero downloads count as one.
-  assert_eq!(most_at_once(0, 1)?.0, 1);
+  let toy = Toy {
+    remote: Some(Remote::Files(files)),
+  };
+
+  let bench = Bench::new()?;
+  let options = Options::default().with_downloads(Some(1));
+  let summary = fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, "unused")?;
+
+  assert_eq!(summary.files.len(), 4);
+  assert_eq!(server.counts().requests, 4);
+  assert_eq!(server.counts().most_in_flight, 1, "one exchange at a time");
+
+  Ok(())
+}
+
+/// The bytes of the second file of the resume below, and its pieces: small, a few milliseconds apart.
+const TRICKLE: usize = 32;
+
+#[test]
+fn a_large_resume_at_one_worker_leaves_another_download_moving() -> TestResult {
+  in_child(
+    module_path!(),
+    "a_large_resume_at_one_worker_leaves_another_download_moving",
+    Some(1),
+    // One worker, the leaf lane at its default: a one-thread leaf lane has no thread left for the small file while
+    // the kept bytes are hashed.
+    &[("THE_IO_THREADS", None)],
+    || {
+      let mib = 1_usize << 20;
+      let large = Arc::new(stream(64 * mib + 1000));
+      let events: Arc<Mutex<Vec<(&'static str, Instant)>>> = Arc::default();
+
+      // The large file is resumed from a 64 MiB partial file with no saved hashes: all of it is read and hashed
+      // before the rest is asked for. The small one trickles in meanwhile.
+      let (address, _server) = {
+        let (large, events) = (Arc::clone(&large), Arc::clone(&events));
+
+        serve(move |request, _| {
+          if request.path == "/large.csv" {
+            events
+              .lock()
+              .unwrap_or_else(PoisonError::into_inner)
+              .push(("large asked", Instant::now()));
+
+            return Reply::file(&large, request.range);
+          }
+
+          let rest = (1..TRICKLE)
+            .map(|i| {
+              let wait: crate::testing::Wait = Box::new(|| std::thread::sleep(Duration::from_millis(5)));
+
+              (wait, BODY[i % BODY.len()..=i % BODY.len()].to_vec())
+            })
+            .collect();
+
+          Reply {
+            rest,
+            ..Reply::ok(&BODY[..1])
+          }
+        })
+      };
+
+      let dest = tempfile::tempdir()?;
+      let kept = partial_path(&dest.path().join("large.csv"));
+      fs::write(&kept, &large[..64 * mib])?;
+
+      // However fast this machine hashes, the kept bytes take longer than the small file needs.
+      crate::fetch::gauge::slow_begin(&kept, Duration::from_millis(600));
+
+      let small_body: Vec<u8> = (0..TRICKLE).map(|i| BODY[i % BODY.len()]).collect();
+
+      let files = vec![
+        RemoteFile {
+          path: "large.csv".to_owned(),
+          url: format!("{address}/large.csv"),
+          bytes: Some(large.len() as u64),
+          sha256: Some(sha256(&large)),
+        },
+        RemoteFile {
+          path: "small.csv".to_owned(),
+          url: format!("{address}/small.csv"),
+          bytes: Some(TRICKLE as u64),
+          sha256: Some(sha256(&small_body)),
+        },
+      ];
+
+      let cancel = Cancel::new();
+      let done = Arc::clone(&events);
+
+      let work = fetch_files_async(
+        files,
+        dest.path().to_path_buf(),
+        FetchOptions { header: None, jobs: 2 },
+        cancel.clone(),
+        move |index, _| {
+          if index == 1 {
+            done
+              .lock()
+              .unwrap_or_else(PoisonError::into_inner)
+              .push(("small done", Instant::now()));
+          }
+        },
+      );
+
+      let got = the_io::block_on(work, &cancel)??;
+      assert!(got[0].resumed && got[1].bytes == TRICKLE as u64);
+
+      let events = events.lock().unwrap_or_else(PoisonError::into_inner).clone();
+      let names: Vec<&str> = events.iter().map(|(name, _)| *name).collect();
+
+      assert_eq!(
+        names,
+        ["small done", "large asked"],
+        "the small file finished while the large one's kept bytes were hashed"
+      );
+
+      Ok(())
+    },
+  )
+}
+
+/// Asks the compiler whether a value is `Send` and `'static`: what a future must be to cross a spawn.
+fn send_and_static<T: Send + 'static>(_: &T) {}
+
+/// A dataset that publishes nothing, for as long as the process runs.
+static NOTHING: Toy = Toy { remote: None };
+
+#[test]
+fn fetch_futures_are_send_and_static() -> TestResult {
+  let work = tempfile::tempdir()?;
+  let store = Store::open(work.path().join("store"))?;
+
+  let fetched = fetch_async(store, &NOTHING, work.path().join("src"), Options::default());
+  send_and_static(&fetched);
+
+  let files = fetch_files_async(
+    Vec::new(),
+    work.path().to_path_buf(),
+    FetchOptions::default(),
+    Cancel::new(),
+    |_, _| {},
+  );
+  send_and_static(&files);
 
   Ok(())
 }

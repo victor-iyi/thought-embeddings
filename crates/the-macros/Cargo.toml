@@ -1,0 +1,25 @@
+[package]
+name = "the-macros"
+description = "The workspace's derives: closed sets of names as enums, identifiers as checked newtypes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[dev-dependencies]
+# The doctests derive for real, so they need the runtime the generated code names (`::the_store`) and serde.
+the-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

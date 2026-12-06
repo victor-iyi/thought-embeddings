@@ -5,14 +5,19 @@
 
 import typing
 from os import PathLike
-from typing import Final, final
+from typing import Final, Literal, final
 
 from _typeshed import SupportsGetItem
 
+from thought_embeddings.ir.layout import DatasetIndexRecord, RecordingRecord
+
+from . import Cancel, Task
 from .store import Store
 
 __all__ = [
+    'Access',
     'CAPABILITIES',
+    'Capability',
     'DATASET_JSON',
     'EVENTS_PATH',
     'EVENT_COLUMNS',
@@ -21,18 +26,25 @@ __all__ = [
     'EVENT_TEXT_COLUMNS',
     'EXTENTS_PATH',
     'EXTENT_COLUMNS',
+    'EventKind',
     'FEATURES_PATH',
     'IR_VERSION',
     'LEVELS',
+    'Level',
+    'Modality',
     'NONE',
     'NO_TEXT',
+    'Paradigm',
     'RECORDING_JSON',
     'ROLES',
+    'Role',
     'SPAN_COLUMNS',
     'STREAM_KINDS',
+    'StreamKind',
     'TEXT_BYTES_PATH',
     'TEXT_UNITS_PATH',
     'TIMINGS',
+    'Timing',
     'UNIT_COLUMNS',
     'IrError',
     'content_id',
@@ -40,11 +52,35 @@ __all__ = [
     'normalize',
     'open_dataset',
     'open_recording',
+    'open_recordings',
+    'start_dataset_index',
     'unmet',
 ]
 
-CAPABILITIES: Final[list[str]]
+type Access = Literal['open', 'registration', 'request', 'agreement']
+"""How a dataset can be obtained."""
+
+CAPABILITIES: Final[list[Capability]]
 """Every capability a dataset can have, by its dotted name."""
+
+type Capability = Literal[
+    'text.sentence',
+    'text.word',
+    'text.label',
+    'neural.sentence',
+    'neural.fixation',
+    'neural.word_onset',
+    'neural.trial',
+    'events.word',
+    'gaze.stream',
+    'gaze.features',
+    'montage.positions',
+    'channels.eog',
+    'subjects.multi',
+    'stimuli.shared',
+    'tasks.multi',
+]
+"""A capability a dataset can have, by its dotted name."""
 
 DATASET_JSON: Final[str]
 """A dataset's index."""
@@ -55,7 +91,7 @@ EVENTS_PATH: Final[str]
 EVENT_COLUMNS: Final[list[str]]
 """Column names of the event table."""
 
-EVENT_KINDS: Final[list[str]]
+EVENT_KINDS: Final[list[EventKind]]
 """Event kinds by code: `sentence`, `word`, `fixation`, `word_onset`, `trial`."""
 
 EVENT_TEXTS_PATH: Final[str]
@@ -70,14 +106,23 @@ EXTENTS_PATH: Final[str]
 EXTENT_COLUMNS: Final[list[str]]
 """Column names of the extent table."""
 
+type EventKind = Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
+"""What an event is; see `EVENT_KINDS` for the codes."""
+
 FEATURES_PATH: Final[str]
 """Per-event feature values, `(events, features)` float32, NaN where absent."""
 
 IR_VERSION: Final[int]
 """The IR version these constants describe."""
 
-LEVELS: Final[list[str]]
+LEVELS: Final[list[Level]]
 """Text levels by code: `passage`, `sentence`, `word`, `label`, `character`, `phoneme`."""
+
+type Level = Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']
+"""The level of a text unit."""
+
+type Modality = Literal['eeg', 'meg', 'eeg_meg', 'ieeg', 'fnirs', 'fmri']
+"""A recording modality a dataset card names."""
 
 NONE: Final[int]
 """Marks an absent row reference in the int64 tables."""
@@ -85,17 +130,28 @@ NONE: Final[int]
 NO_TEXT: Final[int]
 """Marks an absent text in the event text table."""
 
+type Paradigm = Literal[
+    'natural_reading', 'rsvp_reading', 'listening', 'imagined_speech', 'inner_speech', 'overt_speech', 'image_viewing'
+]
+"""The experimental paradigm a dataset card names."""
+
 RECORDING_JSON: Final[str]
 """A recording's description."""
 
-ROLES: Final[list[str]]
+ROLES: Final[list[Role]]
 """Event roles among concurrent stimuli, by code: `sole`, `attended`, `unattended`, `mixture`, `distractor`."""
+
+type Role = Literal['sole', 'attended', 'unattended', 'mixture', 'distractor']
+"""An event's part among concurrent stimuli; see `ROLES` for the codes."""
 
 SPAN_COLUMNS: Final[list[str]]
 """Column names of a stream's span table."""
 
-STREAM_KINDS: Final[list[str]]
+STREAM_KINDS: Final[list[StreamKind]]
 """What a stream carries, as a recording's `kind` names it: `neural`, `gaze`, `audio`, `auxiliary`."""
+
+type StreamKind = Literal['neural', 'gaze', 'audio', 'auxiliary']
+"""What a stream carries; only `'neural'` streams count towards a dataset's neural capabilities."""
 
 TEXT_BYTES_PATH: Final[str]
 """UTF-8 bytes of every text unit, `(bytes,)` uint8."""
@@ -103,10 +159,15 @@ TEXT_BYTES_PATH: Final[str]
 TEXT_UNITS_PATH: Final[str]
 """Text units, `(units, len(UNIT_COLUMNS))` uint64, columns `UNIT_COLUMNS`."""
 
-TIMINGS: Final[list[str]]
+TIMINGS: Final[list[Timing]]
 """How events are timed, by code: `unknown`, `eye_tracker`, `trigger`, `photodiode`, `forced_alignment`,
 `manual`, `derived`, `interpolated`.
 """
+
+type Timing = Literal[
+    'unknown', 'eye_tracker', 'trigger', 'photodiode', 'forced_alignment', 'manual', 'derived', 'interpolated'
+]
+"""How the source knows when an event happened; see `TIMINGS` for the codes."""
 
 UNIT_COLUMNS: Final[list[str]]
 """Column names of the text unit table."""
@@ -143,15 +204,14 @@ class IrError(Exception):
             str: The message the error was raised with.
         """
 
-def content_id(level: typing.Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme'], text: str) -> int:
+def content_id(level: Level, text: str) -> int:
     """The content id of a text: a 64-bit hash of its level and its whitespace-normalised text, never 0.
 
     Equal texts at one level get the same id in every recording and every dataset, which is what lets two subjects'
     readings of one sentence, or one sentence in two datasets, be joined without comparing strings.
 
     Args:
-        level (Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']): `'passage'`, `'sentence'`,
-            `'word'`, `'label'`, `'character'` or `'phoneme'`.
+        level (Level): `'passage'`, `'sentence'`, `'word'`, `'label'`, `'character'` or `'phoneme'`.
         text (str): The text.
 
     Returns:
@@ -166,7 +226,7 @@ def content_id(level: typing.Literal['passage', 'sentence', 'word', 'label', 'ch
         True
     """
 
-def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
+def dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> DatasetIndexRecord | None:
     """Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 
     Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
@@ -176,15 +236,16 @@ def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
     Args:
         store (Store): The store holding the dataset.
         dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object] | None: The dataset index with its directory as `root`, its key as `key`, and each recording's
-        directory as `root`; None if the dataset was never built into this store.
+        DatasetIndexRecord | None: The dataset index with its directory as `root`, its key as `key`, and each
+        recording's directory as `root`; None if the dataset was never built into this store.
 
     Raises:
         IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
         IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id).
-        StoreError: The store cannot be read.
+        StoreError: The store cannot be read, or the lookup was stopped.
         KeyboardInterrupt: The lookup was interrupted.
 
     Example:
@@ -207,7 +268,7 @@ def normalize(text: str) -> str:
         'The cat sat.'
     """
 
-def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
+def open_dataset(path: str | PathLike[str]) -> DatasetIndexRecord:
     """Opens a dataset artifact directory: its index, with every recording's key, identity, streams and event counts.
 
     Recording directories are not resolved here (a bare directory has no store); use `dataset_index` for that.
@@ -216,7 +277,7 @@ def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
         path (str | PathLike[str]): The dataset's directory.
 
     Returns:
-        dict[str, object]: The dataset index (`dataset.json`) with its directory as `root`.
+        DatasetIndexRecord: The dataset index (`dataset.json`) with its directory as `root`.
 
     Raises:
         IrError: The directory is not a valid dataset of this IR version.
@@ -226,14 +287,14 @@ def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
         'zuco1'
     """
 
-def open_recording(path: str | PathLike[str]) -> dict[str, object]:
+def open_recording(path: str | PathLike[str]) -> RecordingRecord:
     """Opens a recording artifact directory and checks every invariant (shapes, row references, span bounds, text ids).
 
     Args:
         path (str | PathLike[str]): The recording's directory.
 
     Returns:
-        dict[str, object]: The recording's description (`recording.json`) with its directory as `root`.
+        RecordingRecord: The recording's description (`recording.json`) with its directory as `root`.
 
     Raises:
         IrError: The directory is not a valid recording of this IR version.
@@ -245,7 +306,45 @@ def open_recording(path: str | PathLike[str]) -> dict[str, object]:
         ('ZAA', 'segmented')
     """
 
-def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int, str]) -> list[str]:
+def open_recordings(paths: typing.Sequence[str | PathLike[str]]) -> list[RecordingRecord]:
+    """Opens several recording directories on all cores in one call, and checks every invariant of each.
+
+    Each path is what `open_recording` takes; the answers come back in the order of `paths`. There is no `cancel=`:
+    opening a recording takes no token.
+
+    Args:
+        paths (Sequence[str | PathLike[str]]): The recordings' directories.
+
+    Returns:
+        list[RecordingRecord]: One description per path, as `open_recording` returns it.
+
+    Raises:
+        IrError: A directory is not a valid recording of this IR version; the lowest-index one is reported.
+        StoreError: A table could not be mapped.
+
+    Example:
+        >>> [meta['id']['subject'] for meta in open_recordings([entry['root'] for entry in index['recordings']])]
+        ['ZAA', 'ZAB']
+    """
+
+def start_dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> Task:
+    """Starts `dataset_index` and returns its `Task` at once: the recordings are located on a Task thread.
+
+    It takes `dataset_index`'s arguments and its result is `dataset_index`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the dataset.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired.
+
+    Returns:
+        Task: The Task, whose result is the index `dataset_index` returns, or None.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def unmet(capabilities: SupportsGetItem[int, Capability], required: SupportsGetItem[int, str]) -> list[str]:
     """The requirements a dataset with `capabilities` does not meet, by the rule the Rust crates use.
 
     An entry is one capability's dotted name, or several joined by `|` of which any one will do; spaces around a
@@ -253,12 +352,14 @@ def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int
     requirement never passes.
 
     Args:
-        capabilities (SupportsGetItem[int, str]): The capabilities the dataset has, by dotted name; a name that is not a
-            capability is ignored.
+        capabilities (SupportsGetItem[int, Capability]): The capabilities the dataset has, by dotted name.
         required (SupportsGetItem[int, str]): The requirements, as an experiment's `requires` lists them.
 
     Returns:
         list[str]: The entries of `required` that are not met, in order, as written.
+
+    Raises:
+        ValueError: A capability is not one of `CAPABILITIES`; the message lists them.
 
     Example:
         >>> unmet(['text.word', 'neural.fixation'], ['text.word | text.label', 'neural.trial'])

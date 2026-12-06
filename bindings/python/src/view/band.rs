@@ -1,16 +1,19 @@
-//! Band power as a Python class: [`PyBandPower`] (`BandPower`), and [`band_power`], which `Frame.band_power` calls.
+//! Band power as a Python class: [`PyBandPower`] (`BandPower`), and [`band_spec`], which `Frame.band_power` reads its
+//! arguments with.
 
 use std::sync::Arc;
 
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
-use the::view::{Band, BandPower, Bands, Frame, Measure};
+use the::store::Outcome;
+use the::view::{Band, BandPower, Bands, Measure};
 
-use super::array::{NdArray, Record, array};
+use super::array::{NdArray, array};
 use super::frame::rows_of;
-use super::tables::{outcome, record};
-use super::{parse, to_py_view};
-use crate::convert::repr;
+use super::to_py_view;
+use super::{BandReportHint, Typed};
+use crate::choice::Choice;
+use crate::convert::{plain, repr};
 
 /// A frame's band power: each epoch's mean envelope (or its square) per channel and band.
 ///
@@ -23,7 +26,7 @@ use crate::convert::repr;
 #[pyclass(name = "BandPower", module = "thought_embeddings.view", frozen)]
 pub(crate) struct PyBandPower {
   /// The Rust band power.
-  inner: Arc<BandPower>,
+  pub(super) inner: Arc<BandPower>,
 }
 
 #[pymethods]
@@ -39,7 +42,7 @@ impl PyBandPower {
       "BandPower(bands={}, key={}, outcome={})",
       repr(py, self.bands())?,
       repr(py, key.get(..8).unwrap_or(&key))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -51,8 +54,8 @@ impl PyBandPower {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// The bands' names, in order.
@@ -70,8 +73,8 @@ impl PyBandPower {
 
   /// What it holds besides its values: bands, channels, rate, and epochs left NaN.
   #[getter]
-  fn report<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    record(py, self.inner.report()).map(Record)
+  fn report<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, BandReportHint>> {
+    plain(py, self.inner.report()).map(Typed::new)
   }
 
   /// The epochs measured, as rows of the epochs table, rising: the frame's epochs.
@@ -138,33 +141,28 @@ impl PyBandPower {
   }
 }
 
-/// The band power `frame` asked for, as `Frame.band_power` takes its arguments.
+/// The bands spec `Frame.band_power` takes its arguments as.
 ///
 /// # Errors
 ///
-/// `ValueError` for no band or an unknown measure; `ViewError` as the view refuses or fails.
-pub(crate) fn band_power(
-  py: Python<'_>,
-  frame: &Arc<Frame>,
+/// `ValueError` for no band.
+pub(crate) fn band_spec(
   bands: Option<Vec<(String, f64, f64)>>,
-  measure: &str,
+  Choice(measure): Choice<Measure>,
   transition: f64,
-) -> PyResult<PyBandPower> {
-  let spec = match bands {
-    None => Bands::classic(),
-    Some(list) if list.is_empty() => return Err(PyValueError::new_err("give at least one band")),
-    Some(list) => Bands::new(
-      list
-        .into_iter()
-        .map(|(name, low, high)| Band::new(name, low, high))
-        .collect(),
-    ),
-  }
-  .measure(parse::<Measure>("measure", measure, &["amplitude", "power"])?)
-  .transition(transition);
-
-  let frame = Arc::clone(frame);
-  let power = py.detach(move || frame.band_power(&spec)).map_err(to_py_view)?;
-
-  Ok(PyBandPower { inner: Arc::new(power) })
+) -> PyResult<Bands> {
+  Ok(
+    match bands {
+      None => Bands::classic(),
+      Some(list) if list.is_empty() => return Err(PyValueError::new_err("give at least one band")),
+      Some(list) => Bands::new(
+        list
+          .into_iter()
+          .map(|(name, low, high)| Band::new(name, low, high))
+          .collect(),
+      ),
+    }
+    .measure(measure)
+    .transition(transition),
+  )
 }

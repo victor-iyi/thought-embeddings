@@ -1,0 +1,468 @@
+# Candidate text models for the notebooks, in the registry's schema (`models/registry.toml` explains every field).
+# Every entry is a `candidate`: its commit, files and sizes are Hub values read once, its checksums are empty until
+# `the models pin NAME --write` fills them, and nothing here has been loaded or checked against a reference.
+#
+# The workspace registry stays the single place a recipe resolves a model name. An entry gets there only through an
+# overlay workspace (`the_notebook.workspaces.overlay` copies the registry and adds chosen entries from this file) or
+# through the owner's own change to the registry. No notebook edits a tracked file.
+# Pooling follows each model card. Entries for symmetric (sentence-similarity) use carry no retrieval prefix unless
+# the card asks for one.
+
+schema = 1
+
+[[model]]
+name = "bge-small-en-v1.5"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "BAAI/bge-small-en-v1.5"
+revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 384
+max_length = 512
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 133466304
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711396
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 743
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 190
+  sha256 = ""
+
+[[model]]
+name = "bge-base-en-v1.5"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "BAAI/bge-base-en-v1.5"
+revision = "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 768
+max_length = 512
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 437955512
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711396
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 777
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 190
+  sha256 = ""
+
+[[model]]
+name = "bge-large-en-v1.5"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "BAAI/bge-large-en-v1.5"
+revision = "d4aa6901d3a41ba39fb536a557fa166f842b0e09"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 1024
+max_length = 512
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 1340616616
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711396
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 779
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 191
+  sha256 = ""
+
+[[model]]
+name = "gte-base"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "thenlper/gte-base"
+revision = "c078288308d8dee004ab72c6191778064285ec0c"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 768
+max_length = 512
+pooling = { kind = "masked_mean", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"                # F16 on disk; cast to the requested dtype on load
+  bytes = 218990904
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711661
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 618
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 385
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 190
+  sha256 = ""
+
+[[model]]
+name = "gte-large"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "thenlper/gte-large"
+revision = "4bef63f39fcc5e2d6b0aae83089f307af4970164"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 1024
+max_length = 512
+pooling = { kind = "masked_mean", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 670332568
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711661
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 619
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 385
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 191
+  sha256 = ""
+
+[[model]]
+name = "arctic-embed-m-v1.5"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "Snowflake/snowflake-arctic-embed-m-v1.5"
+revision = "e58a8f756156a1293d763f17e3aae643474e9b8a"
+license = "apache-2.0"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 768
+max_length = 512
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 435588776
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711649
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 772
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 350
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 297
+  sha256 = ""
+
+[[model]]
+name = "e5-large-v2"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "intfloat/e5-large-v2"
+revision = "f169b11e22de13617baa190a028a32f3493550b6"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 1024
+max_length = 512
+pooling = { kind = "masked_mean", normalize = true }
+prefixes = { query = "query: ", passage = "passage: " }
+use_prefix = "query"
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 1340616616
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711396
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 616
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 387
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 201
+  sha256 = ""
+
+# modules.json lists no Normalize; it is left out so the entry's `normalize = true` stands (targets are unit length).
+[[model]]
+name = "mxbai-embed-large-v1"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "mixedbread-ai/mxbai-embed-large-v1"
+revision = "b33106f585b9ce46904ad7443a3b52b7a63e231c"
+license = "apache-2.0"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 1024
+max_length = 512
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 670328392
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 711396
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 677
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 297
+  sha256 = ""
+
+[[model]]
+name = "multilingual-e5-large-instruct"
+status = "candidate"
+role = "text-encoder"
+family = "xlm-roberta"
+endpoint = "https://huggingface.co"
+repo = "intfloat/multilingual-e5-large-instruct"
+revision = "274baa43b0e13e37fafa6428dbc7938e62e5c439"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["multilingual"]
+dim = 1024
+max_length = 512
+pooling = { kind = "masked_mean", normalize = true }
+# The STS task sentence is the one the E5 evaluation code uses (UNVERIFIED until read from unilm e5/utils.py).
+prefixes = { query = "Instruct: Retrieve semantically similar text.\nQuery: ", passage = "" }
+use_prefix = "query"
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 1119825680
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 17082756
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 690
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 271
+  sha256 = ""
+
+[[model]]
+name = "arctic-embed-l-v2.0"
+status = "candidate"
+role = "text-encoder"
+family = "xlm-roberta"
+endpoint = "https://huggingface.co"
+repo = "Snowflake/snowflake-arctic-embed-l-v2.0"
+revision = "ac6544c8a46e00af67e330e85a9028c66b8cfd9a"
+license = "apache-2.0"
+license_class = "permissive"
+gated = false
+languages = ["multilingual"]
+dim = 1024
+max_length = 512                            # config allows 8194 positions; sentences need far less
+pooling = { kind = "cls", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 2271064456
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 17083074
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 818
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 297
+  sha256 = ""
+
+[[model]]
+name = "all-minilm-l6-v2"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://huggingface.co"
+repo = "sentence-transformers/all-MiniLM-L6-v2"
+revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+license = "apache-2.0"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 384
+max_length = 256                            # sentence_bert_config max_seq_length (UNVERIFIED value); positions allow 512
+pooling = { kind = "masked_mean", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"
+  bytes = 90868376
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 466247
+  sha256 = ""
+  [[model.file]]
+  path = "config.json"
+  bytes = 612
+  sha256 = ""
+  [[model.file]]
+  path = "modules.json"
+  bytes = 349
+  sha256 = ""
+  [[model.file]]
+  path = "1_Pooling/config.json"
+  bytes = 190
+  sha256 = ""
+
+[[model]]
+name = "blink-8m"
+status = "candidate"
+role = "static-embedding"
+family = "static"
+endpoint = "https://huggingface.co"
+repo = "minishlab/blink-8M"
+revision = "593ed556e9a417e80b3b251a28ba8f412bed026e"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 256
+pooling = { kind = "masked_mean", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"                # one `embeddings` tensor, F32 [30000, 256] (header read 2026-11-18)
+  bytes = 30720088
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 688359
+  sha256 = ""
+
+[[model]]
+name = "potion-base-32m"
+status = "candidate"
+role = "static-embedding"
+family = "static"
+endpoint = "https://huggingface.co"
+repo = "minishlab/potion-base-32M"
+revision = "1e5a03f8eeb2c98b928fbbd846f22f816360919f"
+license = "mit"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 512
+pooling = { kind = "masked_mean", normalize = true }
+
+  [[model.file]]
+  path = "model.safetensors"                # tensor name not read; must be `embeddings` (STATIC_TENSOR)
+  bytes = 129210456
+  sha256 = ""
+  [[model.file]]
+  path = "tokenizer.json"
+  bytes = 1493150
+  sha256 = ""

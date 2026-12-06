@@ -2,110 +2,59 @@
 //! `the-view` one for one ([`PyView`], epochs, NaN runs, masks, splits, frames, fits, batches).
 //!
 //! Every table crosses as a read-only NumPy array over the mapped artifact or the Rust buffer, without a copy (see
-//! [`array`]). Every call that reads or builds releases the interpreter. Names that are closed sets (event kinds,
+//! [`array`]). Every call that reads or builds releases the interpreter, and every build runs on a worker thread that
+//! Ctrl-C stops. Names that are closed sets (event kinds,
 //! policies, protocols, roles, references) cross as the lower-case strings the Rust types serialise to.
 
+mod ahead;
 mod array;
 mod band;
+mod batch;
+mod build;
+mod builds;
+mod error;
+mod fitted;
+mod fixtures;
+mod folds;
 mod frame;
+mod hinted;
+mod prepare;
+mod records;
+mod setup;
 mod tables;
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use serde::de::DeserializeOwned;
-use the::ir::{EventKind, StreamKind};
-use the::view::{Epoch, Policy, Protocol, Reference, Signal, Split, View, ViewError as Error, testing};
+use the::ir::StreamKind;
+use the::view::View;
 
-use array::Records;
-pub(crate) use array::{Exported, NdArray, Record, array};
+pub(crate) use ahead::PyPackAhead;
+pub(crate) use array::{Exported, NdArray, array, array_shaped};
 pub(crate) use band::PyBandPower;
-pub(crate) use frame::{PyBatch, PyFitted, PyFrame};
-use tables::record;
+pub(crate) use batch::PyBatch;
+pub(crate) use error::{ViewError, to_py_view};
+pub(crate) use fitted::PyFitted;
+pub(crate) use fixtures::{SyntheticKind, synthetic};
+pub(crate) use folds::{Asked, PyFoldFrame};
+pub(crate) use frame::PyFrame;
+pub(crate) use hinted::{Given, Hint, JsonMappingHint, JsonObjectHint, Typed, dict_hint, record_hint, tuple_hint};
+pub(crate) use prepare::{PyPrepared, TransformName, folds_of};
+pub(crate) use records::{
+  BandReportHint, EpochReportsHint, EpochSpecHint, FitReportHint, FoldHint, FoldIteratorHint, FoldsHint,
+  MaskReportsHint, NanReportsHint, SkippedFoldsHint, SplitSpecHint,
+};
 pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits};
 
-use crate::error::native_error;
-use crate::ir::to_py_ir;
-use crate::store::{PyStore, to_py};
+use build::{open, text_of, texts_of};
+use records::RecordingEntriesHint;
 
-native_error! {
-  /// An error raised by a view: a request it cannot meet, or a fit applied in another frame.
-  ///
-  /// Also raised for a capability or stream the dataset lacks.
-  ///
-  /// Store and IR failures raise `StoreError` and `IrError` instead.
-  ///
-  /// Example:
-  ///     >>> try:
-  ///     ...     view.stream('audio')
-  ///     ... except thought_embeddings.view.ViewError as error:
-  ///     ...     print(type(error).__name__)
-  ///     ViewError
-  ViewError in "thought_embeddings.view";
+use crate::choice::Choice;
+use crate::convert::plain;
+use crate::store::PyStore;
 
-  /// Creates the error with its message, as Python code raising it would.
-  ///
-  /// Args:
-  ///     message: The text `str(error)` returns.
-  ///
-  /// Example:
-  ///     >>> str(ViewError('no such task'))
-  ///     'no such task'
-  new;
-
-  /// The view's message, unchanged.
-  ///
-  /// Returns:
-  ///     The message the error was raised with.
-  str;
-}
-
-/// Maps a view error to its Python exception: store and IR failures and cancellations keep their own classes.
-pub(crate) fn to_py_view(error: Error) -> PyErr {
-  match error {
-    Error::Store(error) => to_py(error),
-    // The store's own class, as before the view had a variant of its own for it.
-    Error::Cancelled => to_py(the::store::StoreError::Cancelled),
-    Error::Ir(error) => to_py_ir(error),
-    other => PyErr::new::<ViewError, _>(other.to_string()),
-  }
-}
-
-/// `name` read as the closed set `T` serialises to, or a `ValueError` naming `what` and the choices.
-///
-/// # Errors
-///
-/// `ValueError` if `name` is not one of `choices`.
-pub(crate) fn parse<T: DeserializeOwned>(what: &str, name: &str, choices: &[&str]) -> PyResult<T> {
-  serde_json::from_value(serde_json::Value::String(name.to_owned()))
-    .map_err(|_| PyValueError::new_err(format!("unknown {what} {name:?}; choose one of {}", choices.join(", "))))
-}
-
-/// An event kind by name.
-///
-/// # Errors
-///
-/// `ValueError` naming the kinds.
-pub(crate) fn event_kind(name: &str) -> PyResult<EventKind> {
-  EventKind::from_name(name).ok_or_else(|| {
-    let names: Vec<&str> = EventKind::ALL.iter().map(|kind| kind.name()).collect();
-    PyValueError::new_err(format!(
-      "unknown event kind {name:?}; choose one of {}",
-      names.join(", ")
-    ))
-  })
-}
-
-/// A reference by name: `'native'`, `'average'`, or a channel's name.
-pub(crate) fn reference(name: &str) -> Reference {
-  match name {
-    "native" => Reference::Native,
-    "average" => Reference::Average,
-    channel => Reference::Channel(channel.to_owned()),
-  }
-}
-
+// The class's methods sit in three `#[pymethods]` blocks: what the view is (here), the views built one per call
+// (`builds`), and every view of a fold set-up in one call (`setup`).
 /// One dataset in a store, narrowed to the recordings a study uses: every view is made from it.
 ///
 /// Each recording is opened once, when a view first needs it, and kept; the views asked for last stay open, so asking
@@ -140,18 +89,7 @@ impl PyView {
   #[new]
   #[pyo3(signature = (store, dataset, *, tasks = None))]
   fn new(py: Python<'_>, store: &PyStore, dataset: &str, tasks: Option<Vec<String>>) -> PyResult<Self> {
-    let store = store.inner.clone();
-
-    let view = py
-      .detach(|| -> Result<View, Error> {
-        let view = View::open(&store, dataset)?;
-
-        match tasks {
-          Some(tasks) => view.tasks(&tasks.iter().map(String::as_str).collect::<Vec<_>>()),
-          None => Ok(view),
-        }
-      })
-      .map_err(to_py_view)?;
+    let view = open(py, store, dataset, tasks)?;
 
     Ok(Self { inner: Arc::new(view) })
   }
@@ -173,10 +111,10 @@ impl PyView {
   /// Returns:
   ///     One dict per recording: its key, identity, streams and event counts.
   #[getter]
-  fn recordings<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
+  fn recordings<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, RecordingEntriesHint>> {
     let entries: Vec<_> = self.inner.recordings().collect();
 
-    record(py, &entries).map(Records)
+    plain(py, &entries).map(Typed::new)
   }
 
   /// The name of the one stream of a kind the selected recordings have.
@@ -195,12 +133,8 @@ impl PyView {
   /// Example:
   ///     >>> view.stream('neural')
   ///     'eeg'
-  #[pyo3(signature = (kind: "typing.Literal['neural', 'gaze', 'audio', 'auxiliary']") -> "str")]
-  fn stream(&self, kind: &str) -> PyResult<String> {
-    let kind =
-      StreamKind::from_name(kind).ok_or_else(|| PyValueError::new_err(format!("unknown stream kind {kind:?}")))?;
-
-    self.inner.stream(kind).map(str::to_owned).map_err(to_py_view)
+  fn stream(&self, kind: Choice<StreamKind>) -> PyResult<String> {
+    self.inner.stream(kind.0).map(str::to_owned).map_err(to_py_view)
   }
 
   /// The words of a text, by its content id (a frame's or a batch's `texts`).
@@ -215,188 +149,22 @@ impl PyView {
   ///     >>> view.text(batch.texts[0])
   ///     'The cat sat.'
   fn text(&self, content_id: u64) -> Option<String> {
-    self
-      .inner
-      .dataset()
-      .texts()
-      .get(the::ir::ContentId(content_id))
-      .map(|(_, text)| text.to_owned())
+    text_of(&self.inner, content_id)
   }
 
-  /// The epochs of an anchor event kind in a stream: built once over every recording, mapped after.
+  /// The words of several texts, by content id: one call for what `text` answers one id at a time.
   ///
   /// Args:
-  ///     anchor: The event kind each epoch is anchored on.
-  ///     stream: The stream's name (see `stream`).
-  ///     window: `(start_ns, end_ns)` around each anchor's onset; the anchor's own extent when None.
-  ///     policy: Which of the anchors sharing a parent make epochs: all, the first, the largest, or all concatenated.
-  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept (and flagged).
+  ///     content_ids: The texts' content ids: a `uint64` array (a frame's or a batch's `texts`) or any ints.
   ///
   /// Returns:
-  ///     The epochs.
-  ///
-  /// Raises:
-  ///     ViewError: The dataset lacks the capability or some recordings lack the stream; nothing was computed.
+  ///     One entry per id, in order: the text, or None where the dataset has none under that id.
   ///
   /// Example:
-  ///     >>> epochs = view.epochs('fixation', 'eeg', policy='largest')
-  ///     >>> epochs.outcome
-  ///     'created'
-  #[pyo3(signature = (
-    anchor: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
-    stream,
-    *,
-    window = None,
-    policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
-    containment: "typing.Literal['exclude', 'keep']" = "exclude",
-  ) -> "Epochs")]
-  fn epochs(
-    &self,
-    py: Python<'_>,
-    anchor: &str,
-    stream: &str,
-    window: Option<(i64, i64)>,
-    policy: &str,
-    containment: &str,
-  ) -> PyResult<PyEpochs> {
-    let mut spec = Epoch::new(event_kind(anchor)?, stream)
-      .policy(parse::<Policy>(
-        "policy",
-        policy,
-        &["all", "first", "largest", "concat"],
-      )?)
-      .containment(parse("containment", containment, &["exclude", "keep"])?);
-
-    if let Some((start_ns, end_ns)) = window {
-      spec = spec.onset(start_ns, end_ns);
-    }
-
-    let view = Arc::clone(&self.inner);
-    let epochs = py.detach(move || view.epochs(&spec)).map_err(to_py_view)?;
-
-    Ok(PyEpochs {
-      inner: Arc::new(epochs),
-    })
-  }
-
-  /// Where a stream's samples are NaN, as runs: found by reading each recording's samples once, then mapped.
-  ///
-  /// Args:
-  ///     stream: The stream's name.
-  ///
-  /// Returns:
-  ///     The NaN runs.
-  ///
-  /// Example:
-  ///     >>> view.nan('eeg').runs.shape[1]
-  ///     4
-  #[pyo3(signature = (stream) -> "Nan")]
-  fn nan(&self, py: Python<'_>, stream: &str) -> PyResult<PyNan> {
-    let view = Arc::clone(&self.inner);
-    let stream = stream.to_owned();
-    let nan = py.detach(move || view.nan(&stream)).map_err(to_py_view)?;
-
-    Ok(PyNan { inner: Arc::new(nan) })
-  }
-
-  /// The masks over some epochs for a unit event kind.
-  ///
-  /// They say which units were fixated and have epochs, each epoch's NaN, and the join between units and epochs.
-  ///
-  /// Args:
-  ///     epochs: Epochs of this view's dataset.
-  ///     unit: The unit event kind (words under fixation epochs, trials under trial epochs).
-  ///
-  /// Returns:
-  ///     The masks.
-  ///
-  /// Example:
-  ///     >>> masks = view.masks(epochs, 'word')
-  #[pyo3(signature = (epochs, unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']") -> "Masks")]
-  fn masks(&self, py: Python<'_>, epochs: &PyEpochs, unit: &str) -> PyResult<PyMasks> {
-    let (view, epochs, unit) = (Arc::clone(&self.inner), Arc::clone(&epochs.inner), event_kind(unit)?);
-    let masks = py.detach(move || view.masks(&epochs, unit)).map_err(to_py_view)?;
-
-    Ok(PyMasks { inner: Arc::new(masks) })
-  }
-
-  /// The split a protocol makes of a unit kind: which units train, validate, test or calibrate in each fold.
-  ///
-  /// Args:
-  ///     protocol: Leave one subject out; the same on held-out stimuli; train on one task and test on another; or
-  ///         calibrate on some of the held-out subject's stimuli and test on the rest.
-  ///     unit: The unit event kind a fold assigns roles to.
-  ///     seed: The seed of every choice the protocol makes.
-  ///     percent: The share of stimuli held out (`loso_stimulus`) or used to calibrate (`enrollment`), 1 to 99.
-  ///
-  /// Returns:
-  ///     The split.
-  ///
-  /// Example:
-  ///     >>> splits = view.splits('loso', 'sentence', seed=0)
-  ///     >>> len(splits.folds) == len({entry['id']['subject'] for entry in view.recordings})
-  ///     True
-  #[pyo3(signature = (
-    protocol: "typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']",
-    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
-    *,
-    seed = 0,
-    percent = 20,
-  ) -> "Splits")]
-  fn splits(&self, py: Python<'_>, protocol: &str, unit: &str, seed: u64, percent: u8) -> PyResult<PySplits> {
-    let protocol = match protocol {
-      "loso" => Protocol::Loso,
-      "loso_stimulus" => Protocol::LosoStimulus { percent },
-      "transfer_task" => Protocol::TransferTask,
-      "enrollment" => Protocol::Enrollment { percent },
-      other => {
-        return Err(PyValueError::new_err(format!(
-          "unknown protocol {other:?}; choose one of loso, loso_stimulus, transfer_task, enrollment"
-        )));
-      }
-    };
-
-    let spec = Split::new(protocol, event_kind(unit)?).seed(seed);
-    let view = Arc::clone(&self.inner);
-    let splits = py.detach(move || view.splits(&spec)).map_err(to_py_view)?;
-
-    Ok(PySplits {
-      inner: Arc::new(splits),
-    })
-  }
-
-  /// The frame that reads some epochs one way: kept channels, against a reference, at a rate.
-  ///
-  /// A neural stream keeps its neural channels; another stream keeps every channel.
-  ///
-  /// Args:
-  ///     epochs: Epochs of this view's dataset.
-  ///     reference: `'native'` (as released), `'average'` (the common average), or a kept channel's name.
-  ///     rate: The rate in Hz to resample every recording to (each once, stored); the recordings' own when None.
-  ///
-  /// Returns:
-  ///     The frame, outside any fold (see `Frame.fold`).
-  ///
-  /// Raises:
-  ///     ViewError: The kept channels differ between recordings, the reference is not a good kept channel, the
-  ///         rates differ and no rate is given, or the rate cannot be reached.
-  ///
-  /// Example:
-  ///     >>> frame = view.frame(epochs, reference='average', rate=250)
-  ///     >>> frame.rate_hz
-  ///     250.0
-  #[pyo3(signature = (epochs, *, reference = "native", rate = None) -> "Frame")]
-  fn frame(&self, py: Python<'_>, epochs: &PyEpochs, reference: &str, rate: Option<f64>) -> PyResult<PyFrame> {
-    let mut signal = Signal::default().reference(self::reference(reference));
-
-    if let Some(hz) = rate {
-      signal = signal.rate(hz);
-    }
-
-    let (view, epochs) = (Arc::clone(&self.inner), Arc::clone(&epochs.inner));
-    let frame = py.detach(move || view.frame(&epochs, &signal)).map_err(to_py_view)?;
-
-    Ok(PyFrame { inner: Arc::new(frame) })
+  ///     >>> view.texts(batch.texts)[0]
+  ///     'The cat sat.'
+  fn texts(&self, py: Python<'_>, content_ids: &Bound<'_, PyAny>) -> PyResult<Vec<Option<String>>> {
+    texts_of(py, &self.inner, content_ids)
   }
 
   /// The view as Python would spell its constructor call.
@@ -410,54 +178,4 @@ impl PyView {
       self.inner.recordings().count()
     )
   }
-}
-
-/// Builds a small synthetic dataset into a store and pins it under an id, for examples and tests.
-///
-/// It needs no data and names no real dataset.
-///
-/// Args:
-///     store: The store to build into.
-///     kind: `trials` (three subjects' cued trials with class labels, 64-channel EEG at 1 kHz, no gaze),
-///         `trial_cohort` (the same with five subjects, enough for a split), `reading` (two subjects reading three
-///         sentences, EEG and gaze at 500 Hz), `readers` (six subjects in two tasks with shared stimuli), `blocks`
-///         (trials nested in blocks, with NaN) or `dropouts` (three subjects with NaN where samples dropped).
-///     dataset: The id to pin it under.
-///
-/// Returns:
-///     The dataset index artifact's key, as 64 hex characters.
-///
-/// Raises:
-///     IrError: The dataset could not be written.
-///
-/// Example:
-///     >>> synthetic(store, 'trial_cohort', 'trials')
-///     >>> View(store, 'trials').dataset
-///     'trials'
-#[pyfunction]
-#[pyo3(signature = (
-  store,
-  kind: "typing.Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts']",
-  dataset,
-) -> "str")]
-pub(crate) fn synthetic(py: Python<'_>, store: &PyStore, kind: &str, dataset: &str) -> PyResult<String> {
-  let build = match kind {
-    "trials" => testing::trials,
-    "trial_cohort" => testing::trial_cohort,
-    "reading" => testing::reading,
-    "readers" => testing::readers,
-    "blocks" => testing::blocks,
-    "dropouts" => testing::dropouts,
-    other => {
-      return Err(PyValueError::new_err(format!(
-        "unknown synthetic dataset {other:?}; choose one of trials, trial_cohort, reading, readers, blocks, dropouts"
-      )));
-    }
-  };
-
-  let store = store.inner.clone();
-
-  py.detach(move || build(&store, dataset))
-    .map(|key| key.to_hex())
-    .map_err(to_py_ir)
 }

@@ -5,10 +5,11 @@ use the::verdict::{LosoSummary, Spread};
 
 use super::metric_name;
 use super::record::{record, shown};
+use crate::convert::quoted;
 
 record! {
   /// One metric's values over the folds of a leave-one-subject-out sweep.
-  PySpread("Spread") wraps Spread, text = shown::<Spread>;
+  PySpread("Spread") wraps Spread as super::SpreadHint, text = shown::<Spread>;
 
   /// The metric's name, as `Metric.name` spells it.
   #[getter]
@@ -55,7 +56,7 @@ record! {
 
 record! {
   /// A leave-one-subject-out sweep summarised: each metric's spread and how many folds beat chance.
-  PyLosoSummary("LosoSummary") wraps LosoSummary, text = shown::<LosoSummary>;
+  PyLosoSummary("LosoSummary") wraps LosoSummary as super::LosoSummaryHint, text = shown::<LosoSummary>;
 
   /// The number of folds.
   #[getter]
@@ -99,6 +100,14 @@ record! {
       .find(|spread| metric_name(spread.name) == name)
       .copied()
       .map(PySpread::new)
-      .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(name.to_owned()))
+      .ok_or_else(|| {
+        let names: Vec<String> = self.inner.spreads.iter().map(|spread| metric_name(spread.name)).collect();
+
+        pyo3::exceptions::PyKeyError::new_err(format!(
+          "no spread for the metric {}; this sweep holds {}",
+          quoted(name),
+          names.join(", ")
+        ))
+      })
   }
 }

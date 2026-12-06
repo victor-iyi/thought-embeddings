@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use the_adapter::mat::ArrayClass;
 use the_adapter::mat::testing::{WriteOptions, write_mat};
 use the_data::zuco::layout;
 use the_ingest::{IngestError, probe};
@@ -97,8 +98,8 @@ fn probe_lists_every_pattern_with_its_classes() {
   let variable = &probe.variables[0];
 
   assert_eq!(
-    (variable.name.as_str(), variable.class.as_str(), variable.dims.as_str()),
-    ("sentenceData", "struct", "1x5")
+    (variable.name.as_str(), variable.class, variable.dims.as_str()),
+    ("sentenceData", Some(ArrayClass::Struct), "1x5")
   );
 
   let words = variable

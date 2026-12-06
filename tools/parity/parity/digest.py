@@ -164,7 +164,9 @@ def _digest(visits: Iterator[tuple[str, tuple[Chunk, ...]]]) -> Digest:
     patterns: dict[str, _Pattern] = {}
 
     for pattern, chunks in visits:
-        entry = patterns.setdefault(pattern, _Pattern())
+        # Built only on a miss: a hasher per visited value would be thrown away for all but the first of a pattern.
+        if (entry := patterns.get(pattern)) is None:
+            entry = patterns[pattern] = _Pattern()
 
         for chunk in chunks:
             entry.hasher.update(chunk)

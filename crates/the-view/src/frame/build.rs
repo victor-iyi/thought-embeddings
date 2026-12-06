@@ -39,12 +39,12 @@ impl Frame {
 
     let (segments, rows) = (tables.segments(), tables.epochs());
 
-    let derived: Vec<(u32, u32, u64)> = rows
+    let derived: Vec<(u32, u32, [u64; event_text::WIDTH])> = rows
       .par_iter()
       .map(|row| {
         let index = source_at.get(at(row[epoch::RECORDING])).copied().unwrap_or(UNSET);
         let Some(source) = sources.get(index as usize) else {
-          return (UNSET, 0, NO_TEXT);
+          return (UNSET, 0, [NO_TEXT; event_text::WIDTH]);
         };
 
         let first = at(row[epoch::FIRST]);
@@ -56,7 +56,8 @@ impl Frame {
 
         let text = texts[index as usize]
           .get(at(row[epoch::GROUP]))
-          .map_or(NO_TEXT, |found| found[event_text::TEXT]);
+          .copied()
+          .unwrap_or([NO_TEXT; event_text::WIDTH]);
 
         (index, u32::try_from(length).unwrap_or(u32::MAX), text)
       })
@@ -64,7 +65,8 @@ impl Frame {
 
     let source_of: Arc<[u32]> = derived.iter().map(|d| d.0).collect();
     let lengths: Arc<[u32]> = derived.iter().map(|d| d.1).collect();
-    let texts: Arc<[u64]> = derived.iter().map(|d| d.2).collect();
+    let texts: Arc<[u64]> = derived.iter().map(|d| d.2[event_text::TEXT]).collect();
+    let words: Arc<[u64]> = derived.iter().map(|d| d.2[event_text::WORD]).collect();
 
     let all: Arc<[u32]> = (0..source_of.len())
       .into_par_iter()
@@ -92,6 +94,7 @@ impl Frame {
       source_of,
       lengths,
       texts,
+      words,
       all,
       fold: None,
       cancel: Cancel::new(),

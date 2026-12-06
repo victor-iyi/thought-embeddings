@@ -3,14 +3,19 @@
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use the::ingest::{IngestError as Error, ParityState, SourceIndex, UnitRecord};
+use the::ingest::{ParityState, SourceIndex, UnitRecord};
 use the::store::{Cancel, Key, Store};
 
 use super::adapter;
 use super::error::{IngestError, to_py_ingest};
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
 use crate::convert::to_python;
 use crate::store::{PyStore, artifact_dirs, to_py};
+use crate::task::{Deliver, PyTask, run_body, start_thread};
+use crate::view::{Typed, record_hint};
+
+record_hint!(SourceIndexHint, "thought_embeddings.ingest.source", "SourceIndexRecord");
 
 /// The source index as plain data, with each unit's native artifact directory added as `root` (`None` without one)
 /// and the index's own key as `key`.
@@ -91,6 +96,7 @@ pub(super) fn source_record_at(
 /// Args:
 ///     store: The store to read.
 ///     dataset: The dataset id, such as `'zuco1'`.
+///     cancel: Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The source index: `key`, `dataset`, `native` (the native artifact kind), `verified` and `units`, each unit with
@@ -106,27 +112,65 @@ pub(super) fn source_record_at(
 ///     >>> source_index(store, 'zuco1') is None
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, dataset = "zuco1") -> "dict[str, object] | None")]
-pub(crate) fn source_index(py: Python<'_>, store: &Bound<'_, PyStore>, dataset: &str) -> PyResult<Option<Py<PyAny>>> {
-  let store = store.get().inner.clone();
-  let dataset = dataset.to_owned();
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
+#[pyo3(signature = (store, dataset = "zuco1", *, cancel = None))]
+pub(crate) fn source_index<'py>(
+  py: Python<'py>,
+  store: &Bound<'_, PyStore>,
+  dataset: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Option<Typed<'py, SourceIndexHint>>> {
+  let body = looking_up(store.get(), dataset);
+  let record = run_body(py, "source-index", &job_cancel(cancel.map(Bound::get)), body)?.into_bound(py);
 
-  let record = run_cancellable(py, "source-index", &cancel, std::convert::identity, move || {
+  Ok((!record.is_none()).then(|| Typed::new(record)))
+}
+
+/// Starts `source_index` and returns its `Task` at once: the lookup runs on a Task thread.
+///
+/// It takes `source_index`'s arguments and its result is `source_index`'s, from the running loop.
+///
+/// Args:
+///     store: The store to read.
+///     dataset: The dataset id, such as `'zuco1'`.
+///     cancel: Stops the lookup when fired.
+///
+/// Returns:
+///     The Task, whose result is the index `source_index` returns, or None.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (store, dataset = "zuco1", *, cancel = None))]
+pub(crate) fn start_source_index(
+  py: Python<'_>,
+  store: &Bound<'_, PyStore>,
+  dataset: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = looking_up(store.get(), dataset);
+
+  start_thread(py, "source-index", job_cancel(cancel.map(Bound::get)), body)
+}
+
+/// The body of `source_index` and `start_source_index`: the pinned index with its units located, or None.
+fn looking_up(store: &PyStore, dataset: &str) -> impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static {
+  let store = store.inner.clone();
+  let dataset = dataset.to_owned();
+
+  move |cancel: &Cancel| -> PyResult<Deliver> {
     // A pin whose artifact is gone or failed verification is `LostIndex`, an `IngestError`, never "not built".
     let Some((key, index)) = the::ingest::pinned_source(&store, &dataset).map_err(to_py_ingest)? else {
       // Nothing is pinned under the id. A mistyped id is an error rather than reading as "never built"; a dataset
       // built by an adapter this build does not list is read above, by its pin alone.
       adapter(&dataset)?;
 
-      return Ok(None);
+      return Ok(Box::new(|py| Ok(py.None())));
     };
 
-    source_record(&store, key, &index, &watch).map(Some)
-  })?;
+    let record = source_record(&store, key, &index, cancel)?;
 
-  record.map(|record| Ok(to_python(py, &record)?.unbind())).transpose()
+    Ok(Box::new(move |py| Ok(to_python(py, &record)?.unbind())))
+  }
 }
 
 /// The source gate, shared with Rust: raises unless `verified` is set and every unit's parity state is `'pass'`.
@@ -136,20 +180,18 @@ pub(crate) fn source_index(py: Python<'_>, store: &Bound<'_, PyStore>, dataset: 
 ///     files: Each unit's name and parity state (`'unchecked'`, `'pass'` or `'fail'`).
 ///
 /// Raises:
-///     IngestError: The index is unverified, naming how many units are unchecked and which failed, or a state is
-///         not one of the three.
+///     IngestError: The index is unverified, naming how many units are unchecked and which failed.
+///     ValueError: A state is not one of the three; the message lists them.
 ///
 /// Example:
 ///     >>> require_verified(True, [('resultsZAB_NR.mat', 'pass')])
 #[pyfunction]
 #[pyo3(signature = (verified, files) -> "None")]
-pub(crate) fn require_verified(verified: bool, files: Vec<(String, String)>) -> PyResult<()> {
-  let states = files
-    .into_iter()
-    .map(|(name, state)| Ok((name, state.parse::<ParityState>()?)))
-    .collect::<Result<Vec<_>, Error>>()
-    .map_err(to_py_ingest)?;
-
-  the::ingest::require_verified(verified, states.iter().map(|(name, state)| (name.as_str(), *state)))
-    .map_err(to_py_ingest)
+#[expect(clippy::needless_pass_by_value, reason = "PyO3 hands a list argument over owned")]
+pub(crate) fn require_verified(verified: bool, files: Vec<(String, Choice<ParityState>)>) -> PyResult<()> {
+  the::ingest::require_verified(
+    verified,
+    files.iter().map(|(name, Choice(state))| (name.as_str(), *state)),
+  )
+  .map_err(to_py_ingest)
 }

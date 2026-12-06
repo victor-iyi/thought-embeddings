@@ -5,10 +5,9 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use the::store::{Store, StoreError};
+use the::store::{Store, StoreError, WithCauses};
 
 use crate::error::BenchError;
 use crate::machine::Machine;
@@ -176,19 +175,22 @@ pub fn run_in(
   suite: impl FnOnce(&mut Suite) -> Result<(), BenchError>,
   options: &Options,
 ) -> Result<Run, BenchError> {
-  let machine = Machine::detect();
-  let measured_unix_ms = now_unix_ms();
+  let mut machine = Machine::detect();
+  let measured_unix_ms = the::store::now_unix_ms();
 
-  let baseline = match &home.store {
-    _ if options.quick => missing("a quick run is not a measurement"),
-    Some(store) => report::baseline(store, &machine, name)?,
-    None => missing("there is no store to read an earlier report from"),
-  };
-
-  let mut running = Suite::new(name, options.clone(), home.scratch.clone());
+  let mut running = Suite::new(name, options.clone(), home.scratch.clone(), home.store.clone());
   let outcome = suite(&mut running);
   let finished = running.finish();
   outcome?;
+
+  // The device the suite ran on is part of what names the machine, so the earlier report is looked up only now.
+  machine.accelerator = finished.accelerator;
+
+  let baseline = match &home.store {
+    _ if options.quick => missing("a quick run is not a measurement"),
+    Some(store) => report::baseline_for(store, &machine, name, &options.filters)?,
+    None => missing("there is no store to read an earlier report from"),
+  };
 
   let mut report = Report {
     format: FORMAT,
@@ -232,22 +234,22 @@ fn not_saved(why: &str) -> Record {
   Record::NotSaved { why: why.to_owned() }
 }
 
-/// Milliseconds since the Unix epoch now; 0 if the clock is before it.
-fn now_unix_ms() -> u64 {
-  let millis = SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or(0, |since| since.as_millis());
-
-  u64::try_from(millis).unwrap_or(u64::MAX)
-}
-
 /// The `main` of a bench target, which [`main!`](crate::main!) expands to: reads the command line, runs the suite
 /// and prints its table (or its JSON).
 ///
 /// `path` is the suite function's path as written (`the_bench::suites::store`); its last segment names the suite.
 /// The exit status is 0 for a run that measured (whatever got slower), 2 for a wrong command line and 1 for a
-/// benchmark that failed.
-#[must_use]
+/// benchmark that failed, whose message names each cause under it (`the-bench store: benchmark "x" failed: why`).
+///
+/// # Examples
+///
+/// A bench target's whole `main`, as [`main!`](crate::main!) writes it:
+///
+/// ```no_run
+/// fn main() -> std::process::ExitCode {
+///   the_bench::main("the_bench::suites::store", the_bench::suites::store)
+/// }
+/// ```
 pub fn main(path: &str, suite: SuiteFn) -> ExitCode {
   let name = suite_name(path);
 
@@ -259,11 +261,20 @@ pub fn main(path: &str, suite: SuiteFn) -> ExitCode {
       ExitCode::from(2)
     }
     Err(error) => {
-      eprintln!("the-bench {name}: {error}");
+      eprintln!("{}", failure(name, &error));
 
       ExitCode::FAILURE
     }
   }
+}
+
+/// The line [`main`] prints for a suite `name` that failed with `error`: the suite, the error and each cause under it.
+///
+/// # Examples
+///
+/// The test `a_failed_benchmark_prints_its_cause` shows one.
+fn failure(name: &str, error: &BenchError) -> String {
+  format!("the-bench {name}: {}", WithCauses(error))
 }
 
 /// The last segment of a function's path as `stringify!` writes it.
@@ -310,7 +321,7 @@ fn host(name: &str, suite: SuiteFn) -> Result<(), BenchError> {
 ///
 /// The suite's own error, and [`BenchError::Child`] if the suite has no process benchmark called `child`.
 fn run_child(home: &Home, name: &str, child: &str, suite: SuiteFn, options: &Options) -> Result<(), BenchError> {
-  let mut running = Suite::new(name, options.clone(), home.scratch.clone());
+  let mut running = Suite::new(name, options.clone(), home.scratch.clone(), home.store.clone());
   suite(&mut running)?;
 
   if running.finish().child_ran {
